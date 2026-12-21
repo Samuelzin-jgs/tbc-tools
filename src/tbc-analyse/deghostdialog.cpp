@@ -314,14 +314,14 @@ DeghostDialog::Stage *DeghostDialog::addStage()
     dg->addWidget(st->pad, 1);
 
     auto *grid = new QGridLayout();
-    st->tau = makeSpin(st->page, 5.0, 300.0, 0.05, 2, tr(" samples"));
+    st->tau = makeSpin(st->page, 5.0, 1200.0, 0.05, 2, tr(" samples"));
     st->amp = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
     grid->addWidget(new QLabel(tr("Echo 1 delay:"), st->page), 0, 0);
     grid->addWidget(st->tau, 0, 1);
     grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 2);
     grid->addWidget(st->amp, 0, 3);
     st->echo2 = new QCheckBox(tr("Echo 2 delay:"), st->page);
-    st->tau2 = makeSpin(st->page, 5.0, 600.0, 0.05, 2, tr(" samples"));
+    st->tau2 = makeSpin(st->page, 5.0, 1200.0, 0.05, 2, tr(" samples"));
     st->amp2 = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
     grid->addWidget(st->echo2, 1, 0);
     grid->addWidget(st->tau2, 1, 1);

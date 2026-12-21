@@ -126,6 +126,9 @@ bool solve(std::vector<std::vector<double>> a, std::vector<double> b, std::vecto
     return true;
 }
 
+// Largest echo amplitude detection may report: the inverse IIR needs |amp| < 1
+constexpr double kMaxAmp = 0.95;
+
 double absTapSum(const std::vector<Kernel> &ks)
 {
     double s = 0.0;
@@ -307,8 +310,8 @@ std::vector<Echo> findPictureEchoes(const PictureData &p, const std::vector<Kern
         fftw_destroy_plan(plan);
         fftw_free(out);
     }
-    // Up to a third of the line, so every lag still has most of the picture to compare
-    const qint32 lagMax = len / 3;
+    // Up to half the line, so every lag still has half the picture to compare
+    const qint32 lagMax = len / 2;
     if (lagMax <= tauMin + 8) return found;
 
     auto correlation = [&](size_t from, size_t to) {
@@ -386,7 +389,7 @@ std::vector<Echo> findPictureEchoes(const PictureData &p, const std::vector<Kern
             if (qEnvironmentVariableIsSet("DEGHOST_DEBUG")) fprintf(stderr, "reject %.2f: a=%+.3f vs r=%+.3f\n", bestTau, a, c0);
             continue;
         }
-        a = std::clamp(a, -0.5, 0.5);
+        a = std::clamp(a, -kMaxAmp, kMaxAmp);
         if (std::abs(a) < 0.015) continue;
         ks.push_back(kernelFromEcho({bestTau, a}));
         found.push_back({bestTau, a});
@@ -423,6 +426,16 @@ public:
         power.assign(nb, 0.0);
         std::vector<double> win(len);
         for (qint32 i = 0; i < len; i++) win[i] = 0.5 - 0.5 * std::cos(2.0 * M_PI * (i + 0.5) / len);
+        // How much of the window still overlaps itself at each lag: a long echo only shares that part
+        // of the line with the picture it copies, so its ripple in the spectrum is that much weaker
+        overlap.assign(len, 0.0);
+        double w2 = 0.0;
+        for (qint32 i = 0; i < len; i++) w2 += win[i] * win[i];
+        for (qint32 lag = 0; lag < len; lag++) {
+            double c = 0.0;
+            for (qint32 i = 0; i + lag < len; i++) c += win[i] * win[i + lag];
+            overlap[lag] = c / w2;
+        }
 
         std::vector<double> in(n, 0.0);
         fftw_complex *out = fftw_alloc_complex(nb);
@@ -497,12 +510,16 @@ public:
         std::vector<double> v(m);
         for (qint32 i = 0; i < m; i++) {
             const double wv = 2.0 * M_PI * bins[i] / n;
-            double re = 1.0, im = 0.0;
-            for (const Echo &e : echoes) {
-                re += e.amp * std::cos(wv * e.tau);
-                im -= e.amp * std::sin(wv * e.tau);
+            // |1 + sum a e^-jwt|^2, with each cross term weighted by the window overlap at its lag
+            double p = 1.0;
+            for (size_t a = 0; a < echoes.size(); a++) {
+                p += echoes[a].amp * echoes[a].amp + 2.0 * echoes[a].amp * overlapAt(echoes[a].tau) * std::cos(wv * echoes[a].tau);
+                for (size_t b = 0; b < a; b++) {
+                    const double d = echoes[a].tau - echoes[b].tau;
+                    p += 2.0 * echoes[a].amp * echoes[b].amp * overlapAt(std::abs(d)) * std::cos(wv * d);
+                }
             }
-            v[i] = logPower[i] - std::log(re * re + im * im);
+            v[i] = logPower[i] - std::log(std::max(p, 1e-6));
         }
         for (const auto &b : basis) {
             double d = 0.0;
@@ -518,6 +535,14 @@ public:
     std::vector<double> averageLine;   // mean of the picture lines: sync edge and back porch
 
 private:
+    double overlapAt(double lag) const
+    {
+        const qint32 i = static_cast<qint32>(lag);
+        if (i + 1 >= static_cast<qint32>(overlap.size())) return 0.0;
+        const double f = lag - i;
+        return overlap[i] * (1.0 - f) + overlap[i + 1] * f;
+    }
+    std::vector<double> overlap;
     qint32 n = 0;
     std::vector<double> power;
     std::vector<qint32> bins;
@@ -569,15 +594,22 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
     while (i < g.activeVideoStart && avg[i] < mid) i++;
     const qint32 e0 = i + 4;
     const qint32 e1 = g.activeVideoStart - 2;
-    std::vector<float> stream(2 * w);
-    for (qint32 k = 0; k < w; k++) stream[k] = stream[w + k] = static_cast<float>(avg[k]);
+    // A few copies of the line give the inverse filter history to settle before the last one
+    constexpr qint32 kEdgeLines = 4;
+    // The edge only judges short echoes; a long one would need far more history to settle
+    constexpr double kEdgeTauMax = 200.0;
+    std::vector<float> stream(kEdgeLines * w);
+    for (qint32 k = 0; k < kEdgeLines * w; k++) stream[k] = static_cast<float>(avg[k % w]);
     auto edgeError = [&](const std::vector<Echo> &echoes) {
         std::vector<float> st = stream;
         std::vector<Kernel> ks;
-        for (const Echo &e : echoes) ks.push_back(kernelFromEcho(e));
+        for (const Echo &e : echoes) {
+            if (e.tau <= kEdgeTauMax) ks.push_back(kernelFromEcho(e));
+        }
         applyDeghost(st.data(), static_cast<qint64>(st.size()), ks, ref);
         double e = 0.0;
-        for (qint32 n = w + e0; n < w + e1; n++) e += (st[n] - ref) * (st[n] - ref);
+        const qint32 last = (kEdgeLines - 1) * w;
+        for (qint32 n = last + e0; n < last + e1; n++) e += (st[n] - ref) * (st[n] - ref);
         return e;
     };
     const bool haveEdge = e1 - e0 >= 16;
@@ -592,7 +624,8 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
     double cur = raw;
     // Stages after the first measure a residual: look from ~0.85 us, as on the VBI
     const double tauMin = options.before.empty() ? SINC_BEFORE + 2 : 12;
-    const double tauMax = 120.0;
+    // An echo leaves a ripple of period fs/tau in the spectrum of a ~760-sample line: about half the line is the most it resolves
+    const double tauMax = 360.0;
     std::vector<Echo> found;
     for (qint32 echo = 0; echo < options.maxEchoes; echo++) {
         struct Best {
@@ -605,7 +638,7 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
             std::vector<Echo> e = found;
             e.push_back({tauMin + ti * 0.25, 0.0});
             Best b;
-            for (qint32 ai = -30; ai <= 30; ai++) {
+            for (qint32 ai = -47; ai <= 47; ai++) {
                 if (ai == 0) continue;
                 e.back().amp = ai * 0.02;
                 const double v = score(e);
@@ -629,7 +662,7 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
             std::vector<Echo> e = found;
             e.push_back({tau, 0.0});
             for (qint32 ai = -15; ai <= 15; ai++) {
-                e.back().amp = best.amp + ai * 0.002;
+                e.back().amp = std::clamp(best.amp + ai * 0.002, -kMaxAmp, kMaxAmp);
                 const double v = score(e);
                 if (v < b.e) b = {v, tau, e.back().amp};
             }
@@ -641,7 +674,7 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
         double sumAbs = std::abs(best.amp);
         for (const Echo &e : found) sumAbs += std::abs(e.amp);
         // Needs to take away a clear part of the ripple, and keep the inverse stable
-        if (cur / best.e < 1.15 || std::abs(best.amp) < 0.03 || sumAbs >= 0.9) break;
+        if (cur / best.e < 1.15 || std::abs(best.amp) < 0.03 || sumAbs >= kMaxAmp) break;
         // A short echo must also clean the sync edge, not only the spectrum
         if (haveEdge && best.tau < e1 - e0) {
             std::vector<Echo> with = found;
@@ -857,7 +890,7 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
     const qint32 tauMax = std::max(tauMin + 1, (e1 - e0) - 40);
 
     for (qint32 echo = 0; echo < options.maxEchoes; echo++) {
-        // Coarse grid: integer delays, amplitude in 0.01 steps
+        // Coarse grid: integer delays, amplitude in 0.01 steps up to kMaxAmp
         struct Best {
             double e = std::numeric_limits<double>::max();
             double tau = 0.0, amp = 0.0;
@@ -868,7 +901,7 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
             std::vector<Kernel> e = ks;
             e.push_back(Kernel());
             Best b;
-            for (qint32 ai = -60; ai <= 60; ai++) {
+            for (qint32 ai = -95; ai <= 95; ai++) {
                 const double amp = ai * 0.01;
                 e.back() = kernelFromEcho({tau, amp});
                 const double v = err(e);
@@ -893,7 +926,7 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
             std::vector<Kernel> e = ks;
             e.push_back(Kernel());
             for (qint32 ai = -20; ai <= 20; ai++) {
-                const double amp = coarse.amp + ai * 0.001;
+                const double amp = std::clamp(coarse.amp + ai * 0.001, -kMaxAmp, kMaxAmp);
                 e.back() = kernelFromEcho({tau, amp});
                 const double v = err(e);
                 if (v < b.e) b = {v, tau, amp};
