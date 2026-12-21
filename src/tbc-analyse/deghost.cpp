@@ -612,6 +612,25 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
         for (qint32 n = last + e0; n < last + e1; n++) e += (st[n] - ref) * (st[n] - ref);
         return e;
     };
+    // A long echo copies the whole sync pulse into the picture, and the averaged line keeps that
+    // copy sharp: the height of its edges against the real ones gives the amplitude directly,
+    // where the spectrum only sees a weak ripple. Returns 0 when the copy is not inside the picture.
+    auto syncCopyAmp = [&](double tau) {
+        constexpr qint32 kt0 = -12;   // from just before the falling edge (wraps into the previous line)
+        if (tau + kt0 < g.activeVideoStart + 4 || tau + e0 + 1 > g.activeVideoEnd - 4) return 0.0;
+        const qint32 base = 2 * w;
+        const qint32 ti = static_cast<qint32>(tau);
+        const double f = tau - ti;
+        auto at = [&](qint32 n) { return stream[n] * (1.0 - f) + stream[n + 1] * f; };
+        double num = 0.0, den = 0.0;
+        for (qint32 k = kt0; k < e0; k++) {
+            const double dt = stream[base + k + 1] - stream[base + k];
+            const double da = at(base + ti + k + 1) - at(base + ti + k);
+            num += da * dt;
+            den += dt * dt;
+        }
+        return den > 0.0 ? num / den : 0.0;
+    };
     const bool haveEdge = e1 - e0 >= 16;
     const double rawRipple = spec.ripple({});
     const double rawEdge = haveEdge ? std::max(1.0, edgeError({})) : 1.0;
@@ -681,8 +700,14 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
             with.push_back({best.tau, best.amp});
             if (edgeError(with) > 0.9 * edgeError(found)) break;
         }
+        // Past where the spectrum is reliable, take the amplitude from the copy of the sync pulse
+        const double fromSync = syncCopyAmp(best.tau);
+        if (best.tau > 150.0 && (fromSync > 0) == (best.amp > 0)
+            && std::abs(fromSync) > std::abs(best.amp) && sumAbs - std::abs(best.amp) + std::abs(fromSync) < kMaxAmp) {
+            best.amp = fromSync;
+        }
         found.push_back({best.tau, best.amp});
-        cur = best.e;
+        cur = score(found);
     }
 
     for (const Echo &e : found) {
