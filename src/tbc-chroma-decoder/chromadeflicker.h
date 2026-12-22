@@ -37,10 +37,10 @@ namespace ChromaDeflicker {
 // measured (not 4fsc, no fields, no colour). Reads up to maxPairs pairs of fields spread over the source.
 QVector<double> measure(SourceVideo &video, const TbcMetaData &metaData, qint32 maxPairs = 200);
 
-// Rotates the chroma of the active picture of one field by this many degrees
-// and, on a chroma-only TBC, scales it by gain
-void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &videoParameters, double degrees,
-                 double gain = 1.0);
+// Rotates the chroma of the active picture of each line of one field by degrees[line] and, on a
+// chroma-only TBC, scales it by gains[line]
+void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &videoParameters,
+                 const std::vector<double> &degrees, const std::vector<double> &gains);
 
 // Correction for a field: minus its measured error (0 if unknown)
 double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID);
@@ -48,18 +48,20 @@ double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID);
 // Burst-referenced chroma of one field on a coarse grid (lines x blocks)
 struct Grid {
     qint32 lines = 0, blocks = 0;
+    qint32 firstLine = 0;   // field line of the first grid row
     std::vector<std::complex<double>> c;
 };
 
-// Some tapes also turn the hue of each field on its own (an unsteady burst): this measures each
-// field against its neighbours of the same parity (f-8 .. f+8), on top of the per-phase
-// errors. Keeps the fields it measured for the next calls, so decoding in order reads each once.
+// Some tapes also turn the hue and pump the chroma level of each field on its own, and in bands
+// down the field: this measures each band of each field against its neighbours of the same parity
+// (f-8 .. f+8), on top of the per-phase errors. Keeps the fields it measured for the next calls,
+// so decoding in order reads each once.
 class FieldStabiliser {
 public:
-    // Total correction (degrees) for field fieldNumber (1-based): the per-phase one plus its own
-    // gain, if given, gets the chroma gain that steadies its level
-    double correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
-                      qint32 fieldNumber, double *gain = nullptr);
+    // Correction for each line of field fieldNumber (1-based): hue in degrees (the per-phase one
+    // plus its own) and chroma gain
+    void correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
+                    qint32 fieldNumber, std::vector<double> &degrees, std::vector<double> &gains);
 
 private:
     const Grid &grid(SourceVideo &video, const TbcMetaData::VideoParameters &vp, qint32 fieldNumber);

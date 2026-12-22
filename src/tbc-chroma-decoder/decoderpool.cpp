@@ -251,9 +251,9 @@ bool DecoderPool::getInputFrames(qint32 &startFrameNumber, QVector<SourceField> 
         const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
         for (SourceField &f : fields) {
             if (f.fieldNumber < 1) continue;   // padding before the start
-            double gain = 1.0;
-            const double degrees = deflickerStabiliser.correction(sourceVideo, metaData, deflickerErrors, f.fieldNumber, &gain);
-            ChromaDeflicker::rotateField(f.data, vp, degrees, gain);
+            std::vector<double> degrees, gains;
+            deflickerStabiliser.correction(sourceVideo, metaData, deflickerErrors, f.fieldNumber, degrees, gains);
+            ChromaDeflicker::rotateField(f.data, vp, degrees, gains);
         }
     }
 

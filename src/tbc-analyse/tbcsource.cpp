@@ -2135,9 +2135,9 @@ void TbcSource::applyChromaDeflicker(QVector<SourceField> &fields)
     if (deflickerErrors.isEmpty()) return;
     for (SourceField &f : fields) {
         if (f.fieldNumber < 1) continue;
-        double gain = 1.0;
-        const double degrees = deflickerStabiliser.correction(video, metaData, deflickerErrors, f.fieldNumber, &gain);
-        ChromaDeflicker::rotateField(f.data, vp, degrees, gain);
+        std::vector<double> degrees, gains;
+        deflickerStabiliser.correction(video, metaData, deflickerErrors, f.fieldNumber, degrees, gains);
+        ChromaDeflicker::rotateField(f.data, vp, degrees, gains);
     }
 }
 
