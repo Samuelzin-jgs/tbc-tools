@@ -265,8 +265,8 @@ DeghostDialog::Stage *DeghostDialog::addStage()
     st->status->setWordWrap(true);
     dg->addWidget(st->status);
 
-    // Echo 1 on its own sliders. Negative delays are pre-echoes (a copy that arrives before the
-    // picture); the line delay moves the copy whole lines down (or up) the field
+    // Each echo on its own sliders, its numbers beside them. Negative delays are pre-echoes (a copy
+    // that arrives before the picture); the line delay moves the copy whole lines down (or up) the field
     auto *sliders = new QGridLayout();
     auto makeSlider = [&](int row, const QString &label, int min, int max, const QString &tip) {
         auto *s = new QSlider(Qt::Horizontal, st->page);
@@ -285,35 +285,29 @@ DeghostDialog::Stage *DeghostDialog::addStage()
                           "Up/Down change the digit left of the cursor"));
         return sp;
     };
-    st->delaySlider = makeSlider(0, tr("Horizontal delay (samples):"), -6000, 6000,
-                                 tr("Echo 1 delay along the line, -300 to 300 samples (negative: pre-echo)"));
-    st->linesSlider = makeSlider(1, tr("Vertical delay (lines):"), -300, 300,
-                                 tr("Echo 1 delay in whole field lines, -300 to 300 (negative: the copy is above)"));
-    st->ampSlider = makeSlider(2, tr("Amplitude:"), -950, 950, tr("Echo 1 amplitude, -0.95 to 0.95"));
-    // Echo 1's numbers beside its sliders
-    st->tau = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));  // negative = pre-echo
-    st->lines = makeLines();
-    st->amp = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
-    sliders->addWidget(st->tau, 0, 2);
-    sliders->addWidget(st->lines, 1, 2);
-    sliders->addWidget(st->amp, 2, 2);
+    auto makeEcho = [&](int row, const QString &echo, QSlider *&delay, QSlider *&lines, QSlider *&amp,
+                        QDoubleSpinBox *&tauBox, QSpinBox *&linesBox, QDoubleSpinBox *&ampBox) {
+        delay = makeSlider(row, tr("Horizontal delay (samples):"), -6000, 6000,
+                           tr("%1 delay along the line, -300 to 300 samples (negative: pre-echo)").arg(echo));
+        lines = makeSlider(row + 1, tr("Vertical delay (lines):"), -300, 300,
+                           tr("%1 delay in whole field lines, -300 to 300 (negative: the copy is above)").arg(echo));
+        amp = makeSlider(row + 2, tr("Amplitude:"), -950, 950, tr("%1 amplitude, -0.95 to 0.95").arg(echo));
+        tauBox = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));  // negative = pre-echo
+        linesBox = makeLines();
+        ampBox = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
+        sliders->addWidget(tauBox, row, 2);
+        sliders->addWidget(linesBox, row + 1, 2);
+        sliders->addWidget(ampBox, row + 2, 2);
+    };
+    auto *echo1Label = new QLabel(tr("<b>Echo 1</b>"), st->page);
+    sliders->addWidget(echo1Label, 0, 0, 1, 3);
+    makeEcho(1, tr("Echo 1"), st->delaySlider, st->linesSlider, st->ampSlider, st->tau, st->lines, st->amp);
+    st->echo2 = new QCheckBox(tr("Echo 2 (a second copy, corrected together with echo 1)"), st->page);
+    sliders->addWidget(st->echo2, 4, 0, 1, 3);
+    makeEcho(5, tr("Echo 2"), st->delaySlider2, st->linesSlider2, st->ampSlider2, st->tau2, st->lines2, st->amp2);
     sliders->setColumnStretch(1, 1);
     dg->addLayout(sliders);
     dg->addStretch(1);
-
-    auto *grid = new QGridLayout();
-    st->echo2 = new QCheckBox(tr("Echo 2 delay:"), st->page);
-    st->tau2 = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));
-    st->lines2 = makeLines();
-    st->amp2 = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
-    grid->addWidget(st->echo2, 0, 0);
-    grid->addWidget(st->tau2, 0, 1);
-    grid->addWidget(st->lines2, 0, 2);
-    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 3);
-    grid->addWidget(st->amp2, 0, 4);
-    grid->setColumnStretch(1, 1);
-    grid->setColumnStretch(4, 1);
-    dg->addLayout(grid);
 
     st->refined = new QCheckBox(tr("Use the refined FIR kernel from detection (editing the values switches it off)"),
                                 st->page);
@@ -338,6 +332,18 @@ DeghostDialog::Stage *DeghostDialog::addStage()
             st->tau->setValue(st->delaySlider->value() / 20.0);
             st->lines->setValue(st->linesSlider->value());
             st->amp->setValue(st->ampSlider->value() / 1000.0);
+            updating = false;
+            manualEdited(*st);
+        });
+    }
+    for (QSlider *s : {st->delaySlider2, st->linesSlider2, st->ampSlider2}) {
+        connect(s, &QSlider::valueChanged, this, [this, st]() {
+            if (updating) return;
+            updating = true;
+            st->tau2->setValue(st->delaySlider2->value() / 20.0);
+            st->lines2->setValue(st->linesSlider2->value());
+            st->amp2->setValue(st->ampSlider2->value() / 1000.0);
+            st->echo2->setChecked(true);   // moving its sliders means using it
             updating = false;
             manualEdited(*st);
         });
@@ -426,6 +432,9 @@ void DeghostDialog::syncPad(Stage &st)
     st.delaySlider->setValue(static_cast<int>(std::lround(st.tau->value() * 20.0)));
     st.linesSlider->setValue(st.lines->value());
     st.ampSlider->setValue(static_cast<int>(std::lround(st.amp->value() * 1000.0)));
+    st.delaySlider2->setValue(static_cast<int>(std::lround(st.tau2->value() * 20.0)));
+    st.linesSlider2->setValue(st.lines2->value());
+    st.ampSlider2->setValue(static_cast<int>(std::lround(st.amp2->value() * 1000.0)));
     updating = was;
 }
 

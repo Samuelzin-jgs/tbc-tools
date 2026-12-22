@@ -72,6 +72,9 @@ private:
         QSlider *delaySlider = nullptr;   // echo 1, in 0.05 samples
         QSlider *linesSlider = nullptr;
         QSlider *ampSlider = nullptr;     // echo 1, in 0.001
+        QSlider *delaySlider2 = nullptr;  // the same for echo 2
+        QSlider *linesSlider2 = nullptr;
+        QSlider *ampSlider2 = nullptr;
         QSpinBox *lines = nullptr;        // whole field lines added to the delay
         QSpinBox *lines2 = nullptr;
         QDoubleSpinBox *tau = nullptr;
