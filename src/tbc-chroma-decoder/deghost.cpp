@@ -90,16 +90,20 @@ void applyDeghost(float *x, qint64 n, const std::vector<Kernel> &kernels, float 
     }
     if (post.empty()) return;
     std::vector<float> offsets;
-    qint64 first = 0;
+    std::vector<qint64> ready;   // first sample whose echo source is inside the field, per kernel
+    qint64 first = n;
     for (const Kernel &k : post) {
         float s = 0.0f;
         for (float t : k.taps) s += t;
         offsets.push_back(reference * s);
-        first = std::max<qint64>(first, k.start + static_cast<qint64>(k.taps.size()));
+        ready.push_back(k.start + static_cast<qint64>(k.taps.size()));
+        first = std::min(first, ready.back());
     }
-    for (qint64 i = first; i < n; i++) {
+    // Each kernel from its own first sample: an echo whole lines late must not hold back the short ones
+    for (qint64 i = std::max<qint64>(first, 0); i < n; i++) {
         float acc = x[i];
         for (size_t e = 0; e < post.size(); e++) {
+            if (i < ready[e]) continue;
             const Kernel &k = post[e];
             const float *base = x + (i - k.start);
             float g = 0.0f;

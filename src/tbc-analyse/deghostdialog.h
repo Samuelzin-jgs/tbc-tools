@@ -27,43 +27,12 @@ class QDoubleSpinBox;
 class QGroupBox;
 class QLabel;
 class QPushButton;
+class QSlider;
 class QSpinBox;
 class QComboBox;
 class QTabWidget;
 class QTimer;
 class QToolButton;
-
-// 2D pad: drag the point to set an (x, y) pair
-class XYPad : public QWidget
-{
-    Q_OBJECT
-public:
-    explicit XYPad(QWidget *parent = nullptr);
-    void setRanges(double xMin, double xMax, double yMin, double yMax);
-    void setAxisLabels(const QString &xLabel, const QString &yLabel);
-    void setValue(double x, double y);
-    QPointF value() const { return current; }
-    QSize sizeHint() const override { return QSize(320, 200); }
-    QSize minimumSizeHint() const override { return QSize(220, 140); }
-
-signals:
-    void valueChanged(double x, double y);
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void mouseDoubleClickEvent(QMouseEvent *event) override;
-
-private:
-    QRectF plotRect() const;
-    QPointF toWidget(double x, double y) const;
-    void setFromWidget(const QPointF &p, Qt::KeyboardModifiers mods);
-
-    double x0 = 0.0, x1 = 1.0, y0 = 0.0, y1 = 1.0;
-    QString xName, yName;
-    QPointF current;
-};
 
 class DeghostDialog : public QDialog
 {
@@ -100,7 +69,11 @@ private:
     struct Stage {
         QWidget *page = nullptr;
         QCheckBox *on = nullptr;
-        XYPad *pad = nullptr;
+        QSlider *delaySlider = nullptr;   // echo 1, in 0.05 samples
+        QSlider *linesSlider = nullptr;
+        QSlider *ampSlider = nullptr;     // echo 1, in 0.001
+        QSpinBox *lines = nullptr;        // whole field lines added to the delay
+        QSpinBox *lines2 = nullptr;
         QDoubleSpinBox *tau = nullptr;
         QDoubleSpinBox *amp = nullptr;
         QCheckBox *echo2 = nullptr;
@@ -135,6 +108,8 @@ private:
     void updateStatus(Stage &stage);
     void writeTbc(bool cutting);
     void syncPad(Stage &stage);
+    // Splits a delay in samples into whole lines and samples for the two boxes
+    void setDelay(QDoubleSpinBox *samples, QSpinBox *lines, double delay) const;
     void startAuto();
     Deghost::Chain activeStages() const;
     void autoFinished();

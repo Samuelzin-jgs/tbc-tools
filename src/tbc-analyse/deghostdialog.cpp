@@ -35,6 +35,7 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QRegularExpression>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabBar>
@@ -46,150 +47,6 @@
 
 #include <atomic>
 #include <cmath>
-
-// ---------------------------------------------------------------------------
-// XYPad
-
-XYPad::XYPad(QWidget *parent)
-    : QWidget(parent)
-{
-    setMouseTracking(false);
-    setCursor(Qt::CrossCursor);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-}
-
-void XYPad::setRanges(double xMin, double xMax, double yMin, double yMax)
-{
-    x0 = xMin;
-    x1 = xMax;
-    y0 = yMin;
-    y1 = yMax;
-    update();
-}
-
-void XYPad::setAxisLabels(const QString &xLabel, const QString &yLabel)
-{
-    xName = xLabel;
-    yName = yLabel;
-    update();
-}
-
-void XYPad::setValue(double x, double y)
-{
-    current = QPointF(std::clamp(x, x0, x1), std::clamp(y, y0, y1));
-    update();
-}
-
-QRectF XYPad::plotRect() const
-{
-    const QFontMetrics fm(font());
-    const int numbers = std::max(fm.horizontalAdvance(QString::number(y0, 'g', 4)),
-                                 fm.horizontalAdvance(QString::number(y1, 'g', 4)));
-    const double left = fm.height() + numbers + 10;
-    return QRectF(left, fm.height() / 2.0 + 2, width() - left - 8, height() - 2.5 * fm.height() - 6);
-}
-
-QPointF XYPad::toWidget(double x, double y) const
-{
-    const QRectF r = plotRect();
-    return QPointF(r.left() + (x - x0) / (x1 - x0) * r.width(), r.bottom() - (y - y0) / (y1 - y0) * r.height());
-}
-
-void XYPad::setFromWidget(const QPointF &p, Qt::KeyboardModifiers mods)
-{
-    const QRectF r = plotRect();
-    double x = x0 + (p.x() - r.left()) / r.width() * (x1 - x0);
-    double y = y0 + (r.bottom() - p.y()) / r.height() * (y1 - y0);
-    // Shift locks the vertical axis, Ctrl locks the horizontal axis
-    if (mods & Qt::ShiftModifier) y = current.y();
-    if (mods & Qt::ControlModifier) x = current.x();
-    setValue(x, y);
-    emit valueChanged(current.x(), current.y());
-}
-
-void XYPad::mousePressEvent(QMouseEvent *event)
-{
-    if (event->button() == Qt::LeftButton) setFromWidget(event->position(), event->modifiers());
-}
-
-void XYPad::mouseMoveEvent(QMouseEvent *event)
-{
-    if (event->buttons() & Qt::LeftButton) setFromWidget(event->position(), event->modifiers());
-}
-
-void XYPad::mouseDoubleClickEvent(QMouseEvent *)
-{
-    // Back to the origin (or the nearest point of the range to it)
-    setValue((x0 <= 0.0 && x1 >= 0.0) ? 0.0 : current.x(), 0.0);
-    emit valueChanged(current.x(), current.y());
-}
-
-void XYPad::paintEvent(QPaintEvent *)
-{
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QPalette pal = palette();
-    const QRectF r = plotRect();
-
-    p.fillRect(r, pal.color(isEnabled() ? QPalette::Base : QPalette::Window));
-    QColor gridColour = pal.color(QPalette::Text);
-    gridColour.setAlpha(35);
-    QColor axisColour = pal.color(QPalette::Text);
-    axisColour.setAlpha(110);
-
-    // Grid: 10 divisions each way
-    p.setPen(QPen(gridColour, 1));
-    for (int i = 1; i < 10; i++) {
-        const double gx = r.left() + r.width() * i / 10.0;
-        const double gy = r.top() + r.height() * i / 10.0;
-        p.drawLine(QPointF(gx, r.top()), QPointF(gx, r.bottom()));
-        p.drawLine(QPointF(r.left(), gy), QPointF(r.right(), gy));
-    }
-
-    // Zero axes
-    p.setPen(QPen(axisColour, 1));
-    if (x0 < 0.0 && x1 > 0.0) {
-        const double zx = toWidget(0.0, 0.0).x();
-        p.drawLine(QPointF(zx, r.top()), QPointF(zx, r.bottom()));
-    }
-    if (y0 < 0.0 && y1 > 0.0) {
-        const double zy = toWidget(0.0, 0.0).y();
-        p.drawLine(QPointF(r.left(), zy), QPointF(r.right(), zy));
-    }
-    p.setPen(QPen(axisColour, 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(r);
-
-    // Axis labels and ranges
-    p.setPen(pal.color(isEnabled() ? QPalette::Text : QPalette::PlaceholderText));
-    const QFontMetrics fm(font());
-    p.drawText(QRectF(r.left(), r.bottom() + 2, r.width(), fm.height()), Qt::AlignHCenter, xName);
-    p.drawText(QRectF(r.left(), r.bottom() + 2, r.width(), fm.height()), Qt::AlignLeft, QString::number(x0, 'g', 4));
-    p.drawText(QRectF(r.left(), r.bottom() + 2, r.width(), fm.height()), Qt::AlignRight, QString::number(x1, 'g', 4));
-    const double numbersRight = r.left() - 4;
-    p.drawText(QRectF(0, r.top() - fm.height() / 2.0, numbersRight, fm.height()), Qt::AlignRight | Qt::AlignVCenter,
-               QString::number(y1, 'g', 4));
-    p.drawText(QRectF(0, r.bottom() - fm.height() / 2.0, numbersRight, fm.height()), Qt::AlignRight | Qt::AlignVCenter,
-               QString::number(y0, 'g', 4));
-    p.save();
-    p.translate(fm.height() - 2, r.center().y());
-    p.rotate(-90);
-    p.drawText(QRectF(-r.height() / 2, -fm.height(), r.height(), fm.height()), Qt::AlignHCenter, yName);
-    p.restore();
-
-    // Point with crosshair
-    const QPointF c = toWidget(current.x(), current.y());
-    QColor hl = pal.color(QPalette::Highlight);
-    if (!isEnabled()) hl.setAlpha(80);
-    hl.setAlpha(std::min(hl.alpha(), 120));
-    p.setPen(QPen(hl, 1, Qt::DashLine));
-    p.drawLine(QPointF(c.x(), r.top()), QPointF(c.x(), r.bottom()));
-    p.drawLine(QPointF(r.left(), c.y()), QPointF(r.right(), c.y()));
-    hl.setAlpha(isEnabled() ? 255 : 80);
-    p.setPen(QPen(pal.color(QPalette::Base), 2));
-    p.setBrush(hl);
-    p.drawEllipse(c, 6, 6);
-}
 
 // ---------------------------------------------------------------------------
 // DeghostDialog
@@ -367,31 +224,53 @@ DeghostDialog::Stage *DeghostDialog::addStage()
     st->status->setWordWrap(true);
     dg->addWidget(st->status);
 
-    st->pad = new XYPad(st->page);
-    // Negative delays are pre-echoes: a copy that arrives before the picture
-    st->pad->setRanges(-300.0, 300.0, -0.5, 0.5);
-    st->pad->setAxisLabels(tr("Delay (samples)"), tr("Amplitude"));
-    st->pad->setToolTip(tr("Drag to set the main echo. Shift: horizontal only, Ctrl: vertical only, "
-                           "double-click: amplitude 0"));
-    st->pad->setMinimumHeight(180);
-    dg->addWidget(st->pad, 1);
+    // Echo 1 on its own sliders. Negative delays are pre-echoes (a copy that arrives before the
+    // picture); the line delay moves the copy whole lines down (or up) the field
+    auto *sliders = new QGridLayout();
+    auto makeSlider = [&](int row, const QString &label, int min, int max, const QString &tip) {
+        auto *s = new QSlider(Qt::Horizontal, st->page);
+        s->setRange(min, max);
+        s->setToolTip(tip);
+        sliders->addWidget(new QLabel(label, st->page), row, 0);
+        sliders->addWidget(s, row, 1);
+        return s;
+    };
+    st->delaySlider = makeSlider(0, tr("Horizontal delay (samples):"), -6000, 6000,
+                                 tr("Echo 1 delay along the line, -300 to 300 samples (negative: pre-echo)"));
+    st->linesSlider = makeSlider(1, tr("Vertical delay (lines):"), -300, 300,
+                                 tr("Echo 1 delay in whole field lines, -300 to 300 (negative: the copy is above)"));
+    st->ampSlider = makeSlider(2, tr("Amplitude:"), -950, 950, tr("Echo 1 amplitude, -0.95 to 0.95"));
+    sliders->setColumnStretch(1, 1);
+    dg->addLayout(sliders);
+    dg->addStretch(1);
 
     auto *grid = new QGridLayout();
+    auto makeLines = [&]() {
+        auto *sp = new QSpinBox(st->page);
+        sp->setRange(-300, 300);
+        sp->setSuffix(tr(" lines"));
+        sp->setToolTip(tr("Whole field lines added to the delay (negative: the copy is above)"));
+        return sp;
+    };
     st->tau = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));  // negative = pre-echo
+    st->lines = makeLines();
     st->amp = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
     grid->addWidget(new QLabel(tr("Echo 1 delay:"), st->page), 0, 0);
     grid->addWidget(st->tau, 0, 1);
-    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 2);
-    grid->addWidget(st->amp, 0, 3);
+    grid->addWidget(st->lines, 0, 2);
+    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 3);
+    grid->addWidget(st->amp, 0, 4);
     st->echo2 = new QCheckBox(tr("Echo 2 delay:"), st->page);
     st->tau2 = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));
+    st->lines2 = makeLines();
     st->amp2 = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
     grid->addWidget(st->echo2, 1, 0);
     grid->addWidget(st->tau2, 1, 1);
-    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 1, 2);
-    grid->addWidget(st->amp2, 1, 3);
+    grid->addWidget(st->lines2, 1, 2);
+    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 1, 3);
+    grid->addWidget(st->amp2, 1, 4);
     grid->setColumnStretch(1, 1);
-    grid->setColumnStretch(3, 1);
+    grid->setColumnStretch(4, 1);
     dg->addLayout(grid);
 
     st->refined = new QCheckBox(tr("Use the refined FIR kernel from detection (editing the values switches it off)"),
@@ -410,16 +289,26 @@ DeghostDialog::Stage *DeghostDialog::addStage()
         updateStatus(*st);
         emitChanged();
     });
-    connect(st->pad, &XYPad::valueChanged, this, [this, st](double x, double y) {
-        if (updating) return;
-        updating = true;
-        st->tau->setValue(x);
-        st->amp->setValue(y);
-        updating = false;
-        manualEdited(*st);
-    });
+    for (QSlider *s : {st->delaySlider, st->linesSlider, st->ampSlider}) {
+        connect(s, &QSlider::valueChanged, this, [this, st]() {
+            if (updating) return;
+            updating = true;
+            st->tau->setValue(st->delaySlider->value() / 20.0);
+            st->lines->setValue(st->linesSlider->value());
+            st->amp->setValue(st->ampSlider->value() / 1000.0);
+            updating = false;
+            manualEdited(*st);
+        });
+    }
     for (QDoubleSpinBox *sp : {st->tau, st->amp, st->tau2, st->amp2}) {
         connect(sp, &QDoubleSpinBox::valueChanged, this, [this, st]() {
+            if (updating) return;
+            syncPad(*st);
+            manualEdited(*st);
+        });
+    }
+    for (QSpinBox *sp : {st->lines, st->lines2}) {
+        connect(sp, &QSpinBox::valueChanged, this, [this, st]() {
             if (updating) return;
             syncPad(*st);
             manualEdited(*st);
@@ -476,6 +365,8 @@ void DeghostDialog::resetStage(Stage &st)
     st.refinedKernels.clear();
     st.on->setChecked(false);
     st.tau->setValue(80.0);
+    st.lines->setValue(0);
+    st.lines2->setValue(0);
     st.amp->setValue(0.0);
     st.echo2->setChecked(false);
     st.tau2->setValue(170.0);
@@ -488,7 +379,24 @@ void DeghostDialog::resetStage(Stage &st)
 
 void DeghostDialog::syncPad(Stage &st)
 {
-    st.pad->setValue(st.tau->value(), st.amp->value());
+    const bool was = updating;
+    updating = true;
+    st.delaySlider->setValue(static_cast<int>(std::lround(st.tau->value() * 20.0)));
+    st.linesSlider->setValue(st.lines->value());
+    st.ampSlider->setValue(static_cast<int>(std::lround(st.amp->value() * 1000.0)));
+    updating = was;
+}
+
+void DeghostDialog::setDelay(QDoubleSpinBox *samples, QSpinBox *lines, double delay) const
+{
+    // Detection gives delays within +-360 samples; a longer one (a preset, the metadata) is whole
+    // lines plus the rest
+    qint32 l = 0;
+    if (geometry.fieldWidth > 0 && std::abs(delay) > samples->maximum()) {
+        l = static_cast<qint32>(std::lround(delay / geometry.fieldWidth));
+    }
+    lines->setValue(l);
+    samples->setValue(delay - static_cast<double>(lines->value()) * geometry.fieldWidth);
 }
 
 void DeghostDialog::emitChanged()
@@ -535,10 +443,10 @@ Deghost::Settings DeghostDialog::stageSettings(const Stage &st) const
         s.kernels = st.refinedKernels;
     } else {
         if (std::abs(st.amp->value()) > 0.0) {
-            s.kernels.push_back(Deghost::kernelFromEcho({st.tau->value(), st.amp->value()}));
+            s.kernels.push_back(Deghost::kernelFromEcho({st.tau->value() + st.lines->value() * geometry.fieldWidth, st.amp->value()}));
         }
         if (st.echo2->isChecked() && std::abs(st.amp2->value()) > 0.0) {
-            s.kernels.push_back(Deghost::kernelFromEcho({st.tau2->value(), st.amp2->value()}));
+            s.kernels.push_back(Deghost::kernelFromEcho({st.tau2->value() + st.lines2->value() * geometry.fieldWidth, st.amp2->value()}));
         }
     }
     return s;
@@ -843,14 +751,14 @@ void DeghostDialog::applyEstimate(Stage &st, const Deghost::EstimateResult &r)
 
     updating = true;
     if (!r.echoes.empty()) {
-        st.tau->setValue(r.echoes[0].tau);
+        setDelay(st.tau, st.lines, r.echoes[0].tau);
         st.amp->setValue(r.echoes[0].amp);
     } else {
         st.amp->setValue(0.0);
     }
     st.echo2->setChecked(r.echoes.size() > 1);
     if (r.echoes.size() > 1) {
-        st.tau2->setValue(r.echoes[1].tau);
+        setDelay(st.tau2, st.lines2, r.echoes[1].tau);
         st.amp2->setValue(r.echoes[1].amp);
     }
     st.refined->setChecked(st.haveRefined);
