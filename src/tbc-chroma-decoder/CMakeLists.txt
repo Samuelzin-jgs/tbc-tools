@@ -148,6 +148,7 @@ file(WRITE "${_dg_model_source}"
     "const std::size_t kDeghostNetOnnxDataSize = ${_dg_model_size};\n")
 
 set(lddecode_chroma_sources
+    deghost.cpp
     chromadeflicker.cpp
     deghostnet.cpp
     decoder.cpp

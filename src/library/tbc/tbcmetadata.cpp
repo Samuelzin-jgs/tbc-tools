@@ -384,6 +384,7 @@ void TbcMetaData::VideoParameters::read(JsonReader &reader)
         else if (member == "chromaHue") reader.read(chromaHue);
         else if (member == "lumaGain") reader.read(lumaGain);
         else if (member == "chromaDeflicker") reader.read(chromaDeflicker);
+        else if (member == "deghost") reader.read(deghost);
         else if (member == "colourBurstEnd") reader.read(colourBurstEnd);
         else if (member == "colourBurstStart") reader.read(colourBurstStart);
         else if (member == "fieldHeight") reader.read(fieldHeight);
@@ -550,6 +551,9 @@ void TbcMetaData::VideoParameters::write(JsonWriter &writer) const
     }
     if (chromaDeflicker) {
         writer.writeMember("chromaDeflicker", chromaDeflicker);
+    }
+    if (!deghost.isEmpty()) {
+        writer.writeMember("deghost", deghost);
     }
 
     writer.endObject();
@@ -997,7 +1001,7 @@ bool TbcMetaData::read(QString fileName)
         videoParameters.chromaGain = chromaGain;
         videoParameters.chromaPhase = chromaPhase;
         reader.readCaptureYcDelay(captureId, videoParameters.ycDelayX, videoParameters.ycDelayY, videoParameters.chromaHue,
-                                  videoParameters.lumaGain, videoParameters.chromaDeflicker);
+                                  videoParameters.lumaGain, videoParameters.chromaDeflicker, videoParameters.deghost);
         videoParameters.lumaNR = lumaNR;
         videoParameters.ntscAdaptive = ntscAdaptive;
         videoParameters.ntscAdaptThreshold = ntscAdaptThreshold;
@@ -1212,7 +1216,7 @@ bool TbcMetaData::write(QString fileName) const
 
         if (!writer.updateCaptureYcDelay(captureId, videoParameters.ycDelayX, videoParameters.ycDelayY,
                                          videoParameters.chromaHue, videoParameters.lumaGain,
-                                         videoParameters.chromaDeflicker)) {
+                                         videoParameters.chromaDeflicker, videoParameters.deghost)) {
             writer.rollbackTransaction();
             return false;
         }

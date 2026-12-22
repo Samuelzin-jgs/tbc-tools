@@ -76,6 +76,11 @@ public:
     void setSource(const QString &lumaTbc, const QString &chromaTbc, const QString &metadataFile,
                    const Deghost::Geometry &geometry, qint32 numberOfFields);
     void clearSource();
+    // Stages saved in the metadata (Deghost::chainToString): shown as the stages, with
+    // "Apply when exporting" on; empty leaves the stages as they are
+    void loadStages(const QString &text);
+    // What to save in the metadata: the stages while "Apply when exporting" is on, else empty
+    QString exportStages() const;
     // Supplies the field currently shown (1-based), for "detect here"
     void setCurrentFieldProvider(std::function<qint32()> provider) { currentField = std::move(provider); }
     // Supplies the timeline In/Out points (1-based frames), for cutting
@@ -154,6 +159,7 @@ private:
     QComboBox *autoMeasureOn = nullptr;
     QComboBox *detectorCombo = nullptr;
     QPushButton *onOffButton = nullptr;
+    QCheckBox *exportCheck = nullptr;
     QTimer *changeTimer = nullptr;
 
     QFutureWatcher<Deghost::EstimateResult> estimateWatcher;

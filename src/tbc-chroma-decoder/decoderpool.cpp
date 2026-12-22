@@ -100,6 +100,10 @@ bool DecoderPool::process()
             qInfo() << "Chroma deflicker: hue error per field phase (degrees)" << parts.join(", ");
         }
     }
+    // Deghost stages saved in the metadata by tbc-analyse (luma or composite input only: see getInputFrames)
+    deghostChain = Deghost::chainFromString(videoParameters.deghost);
+    deghostInputChecked = false;
+    if (!videoParameters.deghost.isEmpty() && deghostChain.empty()) qInfo() << "Deghost: unreadable stages in the metadata, skipped";
     // Read straight through in shared-disk blocks (no effect on piped input)
     sourceVideo.setChunkedReads(true);
 
@@ -246,6 +250,27 @@ bool DecoderPool::getInputFrames(qint32 &startFrameNumber, QVector<SourceField> 
     SourceField::loadFields(sourceVideo, metaData,
                             startFrameNumber, batchFrames, decoderLookBehind, decoderLookAhead,
                             fields, startIndex, endIndex);
+
+    if (!deghostChain.empty()) {
+        const qint32 fieldWidth = metaData.getVideoParameters().fieldWidth;
+        // Once, on the first real field (piped input too): a chroma-only TBC has no sync, so its
+        // blanking sits near the 32767 offset, and deghost belongs to the luma
+        for (const SourceField &f : fields) {
+            if (deghostInputChecked || f.fieldNumber < 1 || fieldWidth <= 0) continue;
+            const qint32 lines = static_cast<qint32>(f.data.size() / fieldWidth);
+            if (lines < 8) continue;
+            double level = 0.0;
+            for (qint32 y = lines / 4; y < lines * 3 / 4; y++) level += f.data[static_cast<qsizetype>(y) * fieldWidth + 20];
+            deghostInputChecked = true;
+            if (level / (lines * 3 / 4 - lines / 4) >= 24000.0) {
+                qInfo() << "Deghost: chroma-only input, the stages apply to the luma TBC only";
+                deghostChain.clear();
+            } else {
+                qInfo() << "Deghost:" << deghostChain.size() << "stage(s) from the metadata";
+            }
+        }
+        for (SourceField &f : fields) Deghost::processField(f.data, fieldWidth, deghostChain);
+    }
 
     if (!deflickerErrors.isEmpty()) {
         const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();

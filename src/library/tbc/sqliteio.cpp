@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS capture (
     chroma_hue REAL,
     luma_gain REAL,
     chroma_deflicker INTEGER,
+    deghost TEXT,
     luma_nr REAL,
     ntsc_adaptive INTEGER,
     ntsc_adapt_threshold REAL,
@@ -563,6 +564,7 @@ static bool ensureCaptureColumns(QSqlDatabase &db)
         {"chroma_hue", "REAL"},
         {"luma_gain", "REAL"},
         {"chroma_deflicker", "INTEGER"},
+        {"deghost", "TEXT"},
         {"luma_nr", "REAL"},
         {"first_active_field_line", "INTEGER"},
         {"last_active_field_line", "INTEGER"},
@@ -638,14 +640,15 @@ static bool ensureFieldRecordColumns(QSqlDatabase &db)
 }
 
 void SqliteReader::readCaptureYcDelay(int captureId, double &ycDelayX, double &ycDelayY, double &chromaHue, double &lumaGain,
-                                      bool &chromaDeflicker)
+                                      bool &chromaDeflicker, QString &deghost)
 {
     lumaGain = 1.0;
     chromaDeflicker = false;
+    deghost.clear();
     ycDelayX = 0.0;
     ycDelayY = 0.0;
     chromaHue = 0.0;
-    bool hasX = false, hasY = false, hasHue = false, hasGain = false, hasDeflicker = false;
+    bool hasX = false, hasY = false, hasHue = false, hasGain = false, hasDeflicker = false, hasDeghost = false;
     QSqlQuery checkQuery(db);
     if (checkQuery.exec("PRAGMA table_info(capture)")) {
         while (checkQuery.next()) {
@@ -655,6 +658,7 @@ void SqliteReader::readCaptureYcDelay(int captureId, double &ycDelayX, double &y
             if (name == "chroma_hue") hasHue = true;
             if (name == "luma_gain") hasGain = true;
             if (name == "chroma_deflicker") hasDeflicker = true;
+            if (name == "deghost") hasDeghost = true;
         }
     }
     if (!hasX || !hasY) return;
@@ -685,6 +689,12 @@ void SqliteReader::readCaptureYcDelay(int captureId, double &ycDelayX, double &y
     if (deflickerQuery.exec() && deflickerQuery.next() && !deflickerQuery.value(0).isNull()) {
         chromaDeflicker = deflickerQuery.value(0).toInt() != 0;
     }
+
+    if (!hasDeghost) return;
+    QSqlQuery deghostQuery(db);
+    deghostQuery.prepare("SELECT deghost FROM capture WHERE capture_id = ?");
+    deghostQuery.addBindValue(captureId);
+    if (deghostQuery.exec() && deghostQuery.next() && !deghostQuery.value(0).isNull()) deghost = deghostQuery.value(0).toString();
 }
 
 bool SqliteReader::readPcmAudioParameters(int captureId, int &bits, bool &isSigned,
@@ -1123,16 +1133,17 @@ bool SqliteWriter::updateCaptureMetadata(int captureId, const QString &system, c
 }
 
 bool SqliteWriter::updateCaptureYcDelay(int captureId, double ycDelayX, double ycDelayY, double chromaHue,
-                                        double lumaGain, bool chromaDeflicker)
+                                        double lumaGain, bool chromaDeflicker, const QString &deghost)
 {
     if (!ensureCaptureColumns(db)) return false;
     QSqlQuery query(db);
-    query.prepare("UPDATE capture SET yc_delay_x = ?, yc_delay_y = ?, chroma_hue = ?, luma_gain = ?, chroma_deflicker = ? WHERE capture_id = ?");
+    query.prepare("UPDATE capture SET yc_delay_x = ?, yc_delay_y = ?, chroma_hue = ?, luma_gain = ?, chroma_deflicker = ?, deghost = ? WHERE capture_id = ?");
     query.addBindValue(ycDelayX);
     query.addBindValue(ycDelayY);
     query.addBindValue(chromaHue);
     query.addBindValue(lumaGain);
     query.addBindValue(chromaDeflicker ? 1 : 0);
+    query.addBindValue(deghost.isEmpty() ? QVariant() : QVariant(deghost));
     query.addBindValue(captureId);
     if (!query.exec()) {
         tbcDebugStream() << "Failed to update Y/C delay:" << query.lastError().text();

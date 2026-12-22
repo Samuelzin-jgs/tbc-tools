@@ -93,6 +93,7 @@ public:
         double lumaGain = 1.0;
         // Chroma deflicker: undo the hue error of each field phase (see ChromaDeflicker)
         bool chromaDeflicker = false;
+        QString deghost;   // deghost stages applied by the decoder (Deghost::chainToString), empty for none
         double lumaNR = -1.0;
         qint32 ntscAdaptive = -1;
         double ntscAdaptThreshold = -1.0;

@@ -8781,6 +8781,13 @@ void MainWindow::deghostSettingsChangedSignalHandler()
     setPlaybackRunning(false);
     cancelInFlightAsyncFrameRender();
     tbcSource.setDeghostSettings(deghostDialog->settings());
+    TbcMetaData::VideoParameters videoParameters = tbcSource.getVideoParameters();
+    const QString exportStages = deghostDialog->exportStages();
+    if (videoParameters.deghost != exportStages) {
+        videoParameters.deghost = exportStages;
+        tbcSource.setVideoParameters(videoParameters);
+        ui->actionSave_Metadata->setEnabled(true);
+    }
     updateImage();
     if (resumePlayback) setPlaybackRunning(true);
 }
@@ -8900,6 +8907,7 @@ void MainWindow::on_finishedLoading(bool success)
                 deghostDialog->setSource(tbcSource.getLumaTbcFilename(), tbcSource.getChromaTbcFilename(),
                                          tbcSource.getCurrentMetadataFilename(), tbcSource.getDeghostGeometry(),
                                          tbcSource.getNumberOfFields());
+                deghostDialog->loadStages(tbcSource.getVideoParameters().deghost);
             }
         }
         if (deghostAction) deghostAction->setEnabled(!tbcSource.getIsMetadataOnly());

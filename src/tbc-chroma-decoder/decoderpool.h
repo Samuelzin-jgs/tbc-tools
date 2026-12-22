@@ -40,6 +40,7 @@
 #include "outputwriter.h"
 #include "sourcefield.h"
 #include "chromadeflicker.h"
+#include "deghost.h"
 
 class DecoderPool
 {
@@ -121,6 +122,8 @@ private:
     // Chroma deflicker: hue error of each field phase, measured once at the start (empty = off)
     QVector<double> deflickerErrors;
     ChromaDeflicker::FieldStabiliser deflickerStabiliser;
+    Deghost::Chain deghostChain;
+    bool deghostInputChecked = false;
     SourceVideo guideVideo;
     bool guideOpen = false;
 

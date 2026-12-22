@@ -15,6 +15,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QStringList>
 #include <cstdio>
 
 #include <fftw3.h>
@@ -947,6 +948,49 @@ bool isIdentity(const Chain &chain)
         if (!s.isIdentity()) return false;
     }
     return true;
+}
+
+QString chainToString(const Chain &chain)
+{
+    QStringList stages;
+    for (const Settings &s : chain) {
+        if (!s.deghostActive()) continue;
+        QStringList parts{QString::number(s.reference, 'g', 9)};
+        for (const Kernel &k : s.kernels) {
+            QStringList taps;
+            for (float t : k.taps) taps << QString::number(t, 'g', 9);
+            parts << QString::number(k.start) + QLatin1Char(':') + taps.join(QLatin1Char(','));
+        }
+        stages << parts.join(QLatin1Char(';'));
+    }
+    return stages.join(QLatin1Char('|'));
+}
+
+Chain chainFromString(const QString &text)
+{
+    Chain chain;
+    for (const QString &stage : text.split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
+        const QStringList parts = stage.split(QLatin1Char(';'));
+        bool ok = false;
+        Settings s;
+        s.reference = parts.value(0).toDouble(&ok);
+        if (!ok || s.reference <= 0.0) return {};
+        for (qint32 i = 1; i < parts.size(); i++) {
+            const qsizetype colon = parts[i].indexOf(QLatin1Char(':'));
+            if (colon < 1) return {};
+            Kernel k;
+            k.start = parts[i].left(colon).toInt(&ok);
+            if (!ok) return {};
+            for (const QString &t : parts[i].mid(colon + 1).split(QLatin1Char(','))) {
+                k.taps.push_back(t.toFloat(&ok));
+                if (!ok) return {};
+            }
+            s.kernels.push_back(std::move(k));
+        }
+        s.deghostEnabled = !s.kernels.empty();
+        if (s.deghostEnabled) chain.push_back(std::move(s));
+    }
+    return chain;
 }
 
 void processField(QVector<quint16> &field, qint32 fieldWidth, const Chain &chain)

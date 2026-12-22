@@ -271,6 +271,11 @@ void DeghostDialog::buildUi()
         emitChanged();
     });
     autoRow->addWidget(onOffButton);
+    exportCheck = new QCheckBox(tr("Apply when exporting"), this);
+    exportCheck->setToolTip(tr("Saves the stages in the metadata (File > Save Metadata), so the decoder and the "
+                               "video export apply them to the original TBC; no corrected TBC needed."));
+    connect(exportCheck, &QCheckBox::toggled, this, &DeghostDialog::emitChanged);
+    autoRow->addWidget(exportCheck);
     autoRow->addStretch(1);
     mainLayout->addLayout(autoRow);
 
@@ -464,7 +469,8 @@ void DeghostDialog::syncPad(Stage &st)
 
 void DeghostDialog::emitChanged()
 {
-    changeTimer->start();
+    // Throttle, not debounce: restarting the timer on every move kept the preview still while dragging
+    if (!changeTimer->isActive()) changeTimer->start();
 }
 
 void DeghostDialog::manualEdited(Stage &st)
@@ -519,6 +525,32 @@ Deghost::Chain DeghostDialog::settings() const
     // Switched off shows the picture without any stage, for comparing; the stages stay as they are
     if (onOffButton && !onOffButton->isChecked()) return {};
     return activeStages();
+}
+
+QString DeghostDialog::exportStages() const
+{
+    return exportCheck && exportCheck->isChecked() ? Deghost::chainToString(activeStages()) : QString();
+}
+
+void DeghostDialog::loadStages(const QString &text)
+{
+    const Deghost::Chain chain = Deghost::chainFromString(text);
+    if (chain.empty()) return;
+    while (stages.size() > 1) removeStage(static_cast<int>(stages.size()) - 1);
+    resetStage(*stages[0]);
+    for (size_t k = 0; k < chain.size(); k++) {
+        Stage *st = k == 0 ? stages[0] : addStage();
+        Deghost::EstimateResult r;
+        r.reference = chain[k].reference;
+        r.kernels = chain[k].kernels;
+        for (const Deghost::Kernel &kernel : r.kernels) r.echoes.push_back({kernel.delay(), kernel.gain()});
+        applyEstimate(*st, r);
+        st->status->setText(tr("Loaded from the metadata (applied when exporting)."));
+    }
+    tabs->setCurrentIndex(0);
+    exportCheck->setChecked(true);
+    updateEnables();
+    emitChanged();
 }
 
 Deghost::Chain DeghostDialog::activeStages() const
@@ -856,12 +888,21 @@ void DeghostDialog::writeTbc(bool cutting)
         if (cutting) {
             TbcMetaData metaOut;
             TbcMetaData::VideoParameters vp = metaIn.getVideoParameters();
+            if (!Deghost::isIdentity(s)) vp.deghost.clear();   // already applied to the samples
             metaOut.setVideoParameters(vp);
             metaOut.setPcmAudioParameters(metaIn.getPcmAudioParameters());
             for (qint32 f = f0; f < f1; f++) metaOut.appendField(metaIn.getField(f + 1));
             if (!metaOut.write(outMeta)) return tr("Could not write the metadata %1").arg(outMeta);
         } else {
             if (meta.isEmpty() || !QFile::copy(meta, outMeta)) return tr("Could not copy the metadata %1").arg(meta);
+            // Stages saved for export are now in the samples: the decoder must not apply them again
+            TbcMetaData metaOut;
+            if (!Deghost::isIdentity(s) && metaOut.read(outMeta) && !metaOut.getVideoParameters().deghost.isEmpty()) {
+                TbcMetaData::VideoParameters vp = metaOut.getVideoParameters();
+                vp.deghost.clear();
+                metaOut.setVideoParameters(vp);
+                if (!metaOut.write(outMeta)) return tr("Could not write the metadata %1").arg(outMeta);
+            }
         }
         return QString();
     };

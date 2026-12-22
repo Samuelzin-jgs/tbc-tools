@@ -44,7 +44,6 @@ set(tbc-analyse_SOURCES
     videoparametersdialog.cpp videoparametersdialog.ui
     chromadecoderconfigdialog.cpp chromadecoderconfigdialog.ui
     tbcsource.cpp
-    deghost.cpp deghost.h
     deghostdialog.cpp deghostdialog.h
     vbidialog.cpp vbidialog.ui
     vbiprocessingdialog.cpp vbiprocessingdialog.h

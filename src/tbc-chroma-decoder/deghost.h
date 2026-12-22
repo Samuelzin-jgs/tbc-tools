@@ -57,6 +57,11 @@ struct Settings {
 using Chain = std::vector<Settings>;
 bool isIdentity(const Chain &chain);
 
+// The chain as text for the metadata ("deghost"), and back; an empty or unreadable text gives no stages.
+// Format: stages split by '|', each "reference;start:tap,tap,...;start:tap,..."
+QString chainToString(const Chain &chain);
+Chain chainFromString(const QString &text);
+
 // In-place processing of one field of samples
 void processField(QVector<quint16> &field, qint32 fieldWidth, const Settings &settings);
 void processField(QVector<quint16> &field, qint32 fieldWidth, const Chain &chain);
