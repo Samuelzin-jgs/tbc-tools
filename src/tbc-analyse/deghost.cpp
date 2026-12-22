@@ -70,9 +70,26 @@ void parallelFor(qint32 count, const std::function<void(qint32)> &fn)
 void applyDeghost(float *x, qint64 n, const std::vector<Kernel> &kernels, float reference)
 {
     if (kernels.empty()) return;
+    // A pre-echo (negative delay) copies what comes later, so its inverse runs backwards in time
+    std::vector<Kernel> post, pre;
+    for (const Kernel &k : kernels) {
+        if (k.taps.empty()) continue;
+        (k.start < 0 ? pre : post).push_back(k);
+    }
+    if (!pre.empty()) {
+        for (Kernel &k : pre) {
+            // Mirror: taps[j] multiplies y[n - start - j], a sample after n; reversed, it is before it
+            std::reverse(k.taps.begin(), k.taps.end());
+            k.start = -k.start - static_cast<qint32>(k.taps.size()) + 1;
+        }
+        std::reverse(x, x + n);
+        applyDeghost(x, n, pre, reference);
+        std::reverse(x, x + n);
+    }
+    if (post.empty()) return;
     std::vector<float> offsets;
     qint64 first = 0;
-    for (const Kernel &k : kernels) {
+    for (const Kernel &k : post) {
         float s = 0.0f;
         for (float t : k.taps) s += t;
         offsets.push_back(reference * s);
@@ -80,8 +97,8 @@ void applyDeghost(float *x, qint64 n, const std::vector<Kernel> &kernels, float 
     }
     for (qint64 i = first; i < n; i++) {
         float acc = x[i];
-        for (size_t e = 0; e < kernels.size(); e++) {
-            const Kernel &k = kernels[e];
+        for (size_t e = 0; e < post.size(); e++) {
+            const Kernel &k = post[e];
             const float *base = x + (i - k.start);
             float g = 0.0f;
             const qint32 taps = static_cast<qint32>(k.taps.size());
@@ -743,6 +760,15 @@ double Kernel::delay() const
 
 Kernel kernelFromEcho(const Echo &echo)
 {
+    // Negative delay: a pre-echo, the copy of what comes |tau| samples later. Built as the
+    // mirror image of the echo at +|tau| (taps on samples after n); applyDeghost runs it backwards.
+    if (echo.tau < 0.0) {
+        if (-echo.tau < SINC_BEFORE + 2) return Kernel();   // too close to the picture itself
+        Kernel k = kernelFromEcho({-echo.tau, echo.amp});
+        std::reverse(k.taps.begin(), k.taps.end());
+        k.start = -k.start - static_cast<qint32>(k.taps.size()) + 1;
+        return k;
+    }
     const double tau = std::max<double>(echo.tau, SINC_BEFORE + 2);
     const qint32 whole = static_cast<qint32>(std::floor(tau));
     const auto h = sincTaps(tau - whole);
