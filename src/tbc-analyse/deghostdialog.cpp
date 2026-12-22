@@ -68,15 +68,56 @@ DeghostDialog::~DeghostDialog()
     for (Stage *st : stages) delete st;
 }
 
+namespace {
+// The arrow keys (and the arrows, and the wheel) step the digit just left of the text cursor:
+// put the cursor after any digit to change that decimal place
+double digitStep(const QLineEdit *edit, const QString &prefix, const QString &suffix, QChar point, int decimals)
+{
+    const QString text = edit->text();
+    const qsizetype numberLength = text.size() - prefix.size() - suffix.size();
+    const QString number = text.mid(prefix.size(), numberLength);
+    const qsizetype dp = number.contains(point) ? number.indexOf(point) : number.size();
+    qsizetype i = std::clamp<qsizetype>(edit->cursorPosition() - prefix.size(), 0, number.size()) - 1;
+    if (i < 0 || !number.at(i).isDigit()) i++;   // nothing to the left: the digit to the right
+    if (i >= number.size() || !number.at(i).isDigit()) return std::pow(10.0, -decimals);
+    const int exponent = i < dp ? static_cast<int>(dp - i - 1) : -static_cast<int>(i - dp);
+    return std::pow(10.0, std::max(exponent, -decimals));
+}
+
+class DigitSpinBox : public QDoubleSpinBox
+{
+public:
+    using QDoubleSpinBox::QDoubleSpinBox;
+    void stepBy(int steps) override
+    {
+        const qsizetype fromEnd = lineEdit()->text().size() - lineEdit()->cursorPosition();
+        setValue(value() + steps * digitStep(lineEdit(), prefix(), suffix(), locale().decimalPoint().at(0), decimals()));
+        lineEdit()->setCursorPosition(static_cast<int>(lineEdit()->text().size() - fromEnd));
+    }
+};
+
+class DigitIntSpinBox : public QSpinBox
+{
+public:
+    using QSpinBox::QSpinBox;
+    void stepBy(int steps) override
+    {
+        const qsizetype fromEnd = lineEdit()->text().size() - lineEdit()->cursorPosition();
+        setValue(value() + steps * static_cast<int>(std::lround(digitStep(lineEdit(), prefix(), suffix(), QChar(), 0))));
+        lineEdit()->setCursorPosition(static_cast<int>(lineEdit()->text().size() - fromEnd));
+    }
+};
+} // namespace
+
 static QDoubleSpinBox *makeSpin(QWidget *parent, double min, double max, double step, int decimals, const QString &suffix)
 {
-    auto *spin = new QDoubleSpinBox(parent);
+    auto *spin = new DigitSpinBox(parent);
     spin->setRange(min, max);
     spin->setSingleStep(step);
     spin->setDecimals(decimals);
     spin->setSuffix(suffix);
     spin->setKeyboardTracking(false);
-    spin->setAccelerated(true);
+    spin->setToolTip(QCoreApplication::translate("DeghostDialog", "Up/Down change the digit left of the cursor"));
     return spin;
 }
 
@@ -235,40 +276,41 @@ DeghostDialog::Stage *DeghostDialog::addStage()
         sliders->addWidget(s, row, 1);
         return s;
     };
+    auto makeLines = [&]() {
+        auto *sp = new DigitIntSpinBox(st->page);
+        sp->setRange(-300, 300);
+        sp->setSuffix(tr(" lines"));
+        sp->setKeyboardTracking(false);
+        sp->setToolTip(tr("Whole field lines added to the delay (negative: the copy is above). "
+                          "Up/Down change the digit left of the cursor"));
+        return sp;
+    };
     st->delaySlider = makeSlider(0, tr("Horizontal delay (samples):"), -6000, 6000,
                                  tr("Echo 1 delay along the line, -300 to 300 samples (negative: pre-echo)"));
     st->linesSlider = makeSlider(1, tr("Vertical delay (lines):"), -300, 300,
                                  tr("Echo 1 delay in whole field lines, -300 to 300 (negative: the copy is above)"));
     st->ampSlider = makeSlider(2, tr("Amplitude:"), -950, 950, tr("Echo 1 amplitude, -0.95 to 0.95"));
+    // Echo 1's numbers beside its sliders
+    st->tau = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));  // negative = pre-echo
+    st->lines = makeLines();
+    st->amp = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
+    sliders->addWidget(st->tau, 0, 2);
+    sliders->addWidget(st->lines, 1, 2);
+    sliders->addWidget(st->amp, 2, 2);
     sliders->setColumnStretch(1, 1);
     dg->addLayout(sliders);
     dg->addStretch(1);
 
     auto *grid = new QGridLayout();
-    auto makeLines = [&]() {
-        auto *sp = new QSpinBox(st->page);
-        sp->setRange(-300, 300);
-        sp->setSuffix(tr(" lines"));
-        sp->setToolTip(tr("Whole field lines added to the delay (negative: the copy is above)"));
-        return sp;
-    };
-    st->tau = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));  // negative = pre-echo
-    st->lines = makeLines();
-    st->amp = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
-    grid->addWidget(new QLabel(tr("Echo 1 delay:"), st->page), 0, 0);
-    grid->addWidget(st->tau, 0, 1);
-    grid->addWidget(st->lines, 0, 2);
-    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 3);
-    grid->addWidget(st->amp, 0, 4);
     st->echo2 = new QCheckBox(tr("Echo 2 delay:"), st->page);
     st->tau2 = makeSpin(st->page, -1200.0, 1200.0, 0.05, 2, tr(" samples"));
     st->lines2 = makeLines();
     st->amp2 = makeSpin(st->page, -0.95, 0.95, 0.001, 3, QString());  // the inverse IIR needs |amp| < 1
-    grid->addWidget(st->echo2, 1, 0);
-    grid->addWidget(st->tau2, 1, 1);
-    grid->addWidget(st->lines2, 1, 2);
-    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 1, 3);
-    grid->addWidget(st->amp2, 1, 4);
+    grid->addWidget(st->echo2, 0, 0);
+    grid->addWidget(st->tau2, 0, 1);
+    grid->addWidget(st->lines2, 0, 2);
+    grid->addWidget(new QLabel(tr("amplitude:"), st->page), 0, 3);
+    grid->addWidget(st->amp2, 0, 4);
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(4, 1);
     dg->addLayout(grid);
