@@ -176,6 +176,16 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="chromaDeflickerCheckBox">
+     <property name="toolTip">
+      <string>Measures how far the hue of each field in the colour sequence is off from the others and turns it back, so the colour stops flickering from frame to frame (N-Linha and similar tapes). Only the chroma of the picture changes; the burst is left alone.</string>
+     </property>
+     <property name="text">
+      <string>Chroma deflicker (hue per field phase)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="lumaGainLabel">
      <property name="text">
       <string>Luma gain (around black):</string>

@@ -22,6 +22,7 @@
 #include "yuvrangedialog.h"
 
 #include "sourcefield.h"
+#include "chromadeflicker.h"
 
 namespace {
 struct YuvRangeScale {
@@ -1856,6 +1857,8 @@ void TbcSource::resetState()
     reverseFoOn = false;
     sourceReady = false;
     sourceMode = ONE_SOURCE;
+    deflickerMeasured = false;
+    deflickerErrors.clear();
     metadataOnly = false;
     requestedMetadataFilename.clear();
 
@@ -2118,6 +2121,21 @@ void TbcSource::applyChromaSettingsFromMetadata(const TbcMetaData::VideoParamete
 }
 
 // Ensure the SourceFields for the current frame are loaded
+// Turns back the hue error of each field phase (measured once per source, on first use)
+void TbcSource::applyChromaDeflicker(QVector<SourceField> &fields)
+{
+    const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
+    if (!vp.chromaDeflicker) return;
+    if (!deflickerMeasured) {
+        deflickerErrors = ChromaDeflicker::measure(sourceMode == ONE_SOURCE ? sourceVideo : chromaSourceVideo, metaData);
+        deflickerMeasured = true;
+    }
+    if (deflickerErrors.isEmpty()) return;
+    for (SourceField &f : fields) {
+        ChromaDeflicker::rotateField(f.data, vp, ChromaDeflicker::correctionFor(deflickerErrors, f.field.fieldPhaseID));
+    }
+}
+
 void TbcSource::loadFrameFields(qint32 frameNumber, QVector<SourceField> &fields, QVector<SourceField> &chromaFields,
                                 qint32 &startIndex, qint32 &endIndex)
 {
@@ -2151,6 +2169,9 @@ void TbcSource::loadFrameFields(qint32 frameNumber, QVector<SourceField> &fields
         }
     }
 
+    // A composite source, or the chroma TBC on its own, carries the chroma in these fields
+    if (sourceMode == CHROMA_SOURCE || sourceMode == ONE_SOURCE) applyChromaDeflicker(fields);
+
     // Luma gain on the luma signal itself (separate Y/C sources), around the black level and
     // only over the active picture, so the sync and blanking stay as they are. A composite
     // source keeps it on the decoded Y instead, where it does not touch the colour.
@@ -2178,6 +2199,7 @@ void TbcSource::loadFrameFields(qint32 frameNumber, QVector<SourceField> &fields
         SourceField::loadFields(chromaSourceVideo, metaData,
                                 frameNumber, 1, lookBehind, lookAhead,
                                 chromaFields, startIndex, endIndex);
+        applyChromaDeflicker(chromaFields);
 		if(combine)
 		{
 			// Separate chroma is offset (see chroma_to_u16 in vhsdecode/chroma.py)
@@ -2890,6 +2912,7 @@ bool TbcSource::startBackgroundLoad(QString sourceFilename)
         }
 
         sourceMode = isChromaTbc ? CHROMA_SOURCE : BOTH_SOURCES;
+        deflickerMeasured = false;
     }
 
     lumaTbcFilename = sourceFilename;

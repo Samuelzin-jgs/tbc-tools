@@ -127,6 +127,7 @@ file(WRITE "${_nn_model_source}"
     "const std::size_t kChromaNetV2OnnxDataSize = ${_nn_model_size};\n")
 
 set(lddecode_chroma_sources
+    chromadeflicker.cpp
     decoder.cpp
     decoderpool.cpp
     comb.cpp

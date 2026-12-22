@@ -236,6 +236,12 @@ int main(int argc, char *argv[])
                                       QCoreApplication::translate("main", "Luma gain around the black level (default: metadata, else 1.0)"),
                                       QCoreApplication::translate("main", "gain"));
     parser.addOption(lumaGainOption);
+    QCommandLineOption chromaDeflickerOption(QStringList() << "chroma-deflicker",
+                                             QCoreApplication::translate("main", "Chroma deflicker: undo the hue error of each field phase (N-Linha and similar tapes; default: metadata)"));
+    parser.addOption(chromaDeflickerOption);
+    QCommandLineOption noChromaDeflickerOption(QStringList() << "no-chroma-deflicker",
+                                               QCoreApplication::translate("main", "Turn the chroma deflicker off even if the metadata asks for it"));
+    parser.addOption(noChromaDeflickerOption);
 
     // Option to specify chroma phase
     QCommandLineOption chromaPhaseOption(QStringList() << "chroma-phase",
@@ -866,6 +872,11 @@ int main(int argc, char *argv[])
     if (parser.isSet(setReverseOption)) {
         qInfo() << "Expected field order is reversed to second field/first field";
         metaData.setIsFirstFieldFirst(false);
+    }
+    if (parser.isSet(chromaDeflickerOption) || parser.isSet(noChromaDeflickerOption)) {
+        TbcMetaData::VideoParameters adjusted = metaData.getVideoParameters();
+        adjusted.chromaDeflicker = parser.isSet(chromaDeflickerOption) && !parser.isSet(noChromaDeflickerOption);
+        metaData.setVideoParameters(adjusted);
     }
     const TbcMetaData::VideoParameters &videoParameters = metaData.getVideoParameters();
     if (!parser.isSet(chromaGainOption) && !bwMode && videoParameters.chromaGain >= 0.0) {

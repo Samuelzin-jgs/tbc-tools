@@ -260,6 +260,9 @@ private:
     // Source globals
     SourceVideo sourceVideo;
     SourceVideo chromaSourceVideo;
+    // Chroma deflicker: hue error of each field phase, measured on first use for this source
+    QVector<double> deflickerErrors;
+    bool deflickerMeasured = false;
     SourceMode sourceMode;
     TbcMetaData metaData;
     QString currentSourceFilename;
@@ -360,6 +363,7 @@ private:
     void configureChromaDecoder();
     void configureDecoders(ChromaDecoders &set);
     void updateDecodeRouting(ChromaDecoders &set);
+    void applyChromaDeflicker(QVector<SourceField> &fields);
     void loadFrameFields(qint32 frameNumber, QVector<SourceField> &fields, QVector<SourceField> &chromaFields,
                          qint32 &startIndex, qint32 &endIndex);
     void loadInputFields();

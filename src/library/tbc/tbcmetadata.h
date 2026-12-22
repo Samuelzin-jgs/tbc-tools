@@ -91,6 +91,8 @@ public:
         double chromaHue = 0.0;
         // Luma gain around the black level
         double lumaGain = 1.0;
+        // Chroma deflicker: undo the hue error of each field phase (see ChromaDeflicker)
+        bool chromaDeflicker = false;
         double lumaNR = -1.0;
         qint32 ntscAdaptive = -1;
         double ntscAdaptThreshold = -1.0;

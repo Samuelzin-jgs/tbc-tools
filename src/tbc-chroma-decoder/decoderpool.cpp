@@ -25,6 +25,7 @@
 ************************************************************************/
 
 #include "decoderpool.h"
+#include "chromadeflicker.h"
 
 namespace {
 void applyFullFrameDecodeBounds(TbcMetaData::VideoParameters &videoParameters)
@@ -86,6 +87,18 @@ bool DecoderPool::process()
         // Could not open source video file
         qInfo() << "Unable to open ld-decode video file";
         return false;
+    }
+    // Chroma deflicker needs to look across the file first, so not on piped input
+    deflickerErrors.clear();
+    if (videoParameters.chromaDeflicker) {
+        if (inputFileName == "-") {
+            qInfo() << "Chroma deflicker: not available on piped input, skipped";
+        } else {
+            deflickerErrors = ChromaDeflicker::measure(sourceVideo, metaData);
+            QStringList parts;
+            for (qint32 p = 1; p < deflickerErrors.size(); p++) parts << QString("%1: %2").arg(p).arg(deflickerErrors[p], 0, 'f', 1);
+            qInfo() << "Chroma deflicker: hue error per field phase (degrees)" << parts.join(", ");
+        }
     }
     // Read straight through in shared-disk blocks (no effect on piped input)
     sourceVideo.setChunkedReads(true);
@@ -233,6 +246,13 @@ bool DecoderPool::getInputFrames(qint32 &startFrameNumber, QVector<SourceField> 
     SourceField::loadFields(sourceVideo, metaData,
                             startFrameNumber, batchFrames, decoderLookBehind, decoderLookAhead,
                             fields, startIndex, endIndex);
+
+    if (!deflickerErrors.isEmpty()) {
+        const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
+        for (SourceField &f : fields) {
+            ChromaDeflicker::rotateField(f.data, vp, ChromaDeflicker::correctionFor(deflickerErrors, f.field.fieldPhaseID));
+        }
+    }
 
     if (guideOpen) {
         const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();

@@ -117,6 +117,8 @@ private:
     TbcMetaData &metaData;
     SourceVideo sourceVideo;
     QString guideFileName;
+    // Chroma deflicker: hue error of each field phase, measured once at the start (empty = off)
+    QVector<double> deflickerErrors;
     SourceVideo guideVideo;
     bool guideOpen = false;
 

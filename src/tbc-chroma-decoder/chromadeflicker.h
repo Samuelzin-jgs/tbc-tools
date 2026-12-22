@@ -1,0 +1,45 @@
+/************************************************************************
+
+    chromadeflicker.h
+
+    tbc-chroma-decoder - Colourisation filter for ld-decode
+
+    Chroma deflicker: some tapes (N-Linha recordings in particular) come back
+    with the picture chroma rotated by a fixed amount that depends on where the
+    field sits in the colour field sequence, so the hue flickers from frame to
+    frame. This measures that rotation for each field phase and turns it back,
+    on the active picture only (the burst is left alone, since the decoders take
+    their phase reference from it).
+
+    This file is part of tbc-tools.
+
+    tbc-tools is free software: you can redistribute it and/or
+    modify it under the terms of the GNU General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+************************************************************************/
+
+#ifndef CHROMADEFLICKER_H
+#define CHROMADEFLICKER_H
+
+#include <QVector>
+
+#include "sourcevideo.h"
+#include "tbcmetadata.h"
+
+namespace ChromaDeflicker {
+
+// Hue error (degrees) of each field phase, indexed by fieldPhaseID; empty when it cannot be
+// measured (not 4fsc, no fields, no colour). Reads up to maxPairs pairs of fields spread over the source.
+QVector<double> measure(SourceVideo &video, const TbcMetaData &metaData, qint32 maxPairs = 200);
+
+// Rotates the chroma of the active picture of one field by this many degrees
+void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &videoParameters, double degrees);
+
+// Correction for a field: minus its measured error (0 if unknown)
+double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID);
+
+} // namespace ChromaDeflicker
+
+#endif // CHROMADEFLICKER_H

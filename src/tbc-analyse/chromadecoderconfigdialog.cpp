@@ -225,6 +225,9 @@ void ChromaDecoderConfigDialog::setVideoLevels(const TbcMetaData::VideoParameter
     }
     ui->lumaGainValueLabel->setText(QString::number(lumaGain, 'f', 2));
 
+    chromaDeflicker = videoParameters.chromaDeflicker;
+    ui->chromaDeflickerCheckBox->setChecked(chromaDeflicker);
+
     updatingLevels = true;
     QSignalBlocker blackSliderBlocker(ui->blackLevelHorizontalSlider);
     QSignalBlocker whiteSliderBlocker(ui->whiteLevelHorizontalSlider);
@@ -685,6 +688,12 @@ void ChromaDecoderConfigDialog::on_lumaGainHorizontalSlider_valueChanged(int val
 void ChromaDecoderConfigDialog::on_lumaGainResetPushButton_clicked()
 {
     ui->lumaGainHorizontalSlider->setValue(100);
+}
+
+void ChromaDecoderConfigDialog::on_chromaDeflickerCheckBox_clicked()
+{
+    chromaDeflicker = ui->chromaDeflickerCheckBox->isChecked();
+    emit chromaDecoderConfigChanged();
 }
 
 void ChromaDecoderConfigDialog::on_chromaGainHorizontalSlider_valueChanged(int value)
