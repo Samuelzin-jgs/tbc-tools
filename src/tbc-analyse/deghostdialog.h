@@ -130,6 +130,8 @@ private:
     void updateStatus(Stage &stage);
     void writeTbc(bool cutting);
     void syncPad(Stage &stage);
+    void startAuto();
+    void autoFinished();
 
     // Source
     QString lumaFile, chromaFile, metadataFile;
@@ -147,9 +149,13 @@ private:
     Stage *estimating = nullptr;
 
     QPushButton *writeButton = nullptr;
+    QPushButton *autoButton = nullptr;
+    QComboBox *autoMeasureOn = nullptr;
+    QComboBox *detectorCombo = nullptr;
     QTimer *changeTimer = nullptr;
 
     QFutureWatcher<Deghost::EstimateResult> estimateWatcher;
+    QFutureWatcher<std::vector<Deghost::EstimateResult>> autoWatcher;
 };
 
 #endif // DEGHOSTDIALOG_H

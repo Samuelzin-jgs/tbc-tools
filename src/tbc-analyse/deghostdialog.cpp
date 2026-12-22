@@ -197,6 +197,7 @@ DeghostDialog::DeghostDialog(QWidget *parent)
     setModal(false);
     buildUi();
     connect(&estimateWatcher, &QFutureWatcher<Deghost::EstimateResult>::finished, this, &DeghostDialog::estimateFinished);
+    connect(&autoWatcher, &QFutureWatcher<std::vector<Deghost::EstimateResult>>::finished, this, &DeghostDialog::autoFinished);
     clearSource();
 }
 
@@ -242,6 +243,26 @@ void DeghostDialog::buildUi()
     mainLayout->addWidget(deghostGroup, 1);
 
     // ---- Buttons
+    auto *autoRow = new QHBoxLayout();
+    autoButton = new QPushButton(tr("Auto Deghost"), this);
+    autoButton->setToolTip(tr("Measure the whole tape, add a stage for what it finds, measure what is left "
+                              "after it, and so on until no significant ghost is left (up to 5 stages). "
+                              "Replaces the current stages."));
+    autoMeasureOn = new QComboBox(this);
+    autoMeasureOn->addItem(tr("Measure on: VBI (picture if none)"));
+    autoMeasureOn->addItem(tr("Measure on: whole picture"));
+    detectorCombo = new QComboBox(this);
+    detectorCombo->addItem(tr("Detector: classical"));
+    detectorCombo->addItem(tr("Detector: neural (experimental)"));
+    detectorCombo->setToolTip(tr("Classical: searches every delay and amplitude. Neural: a trained network proposes "
+                                 "the echoes (subtler ones too) and the classical score checks each one. "
+                                 "Neural always measures on the whole picture. Used by Auto Deghost and by every Detect button."));
+    autoRow->addWidget(autoButton);
+    autoRow->addWidget(autoMeasureOn);
+    autoRow->addWidget(detectorCombo);
+    autoRow->addStretch(1);
+    mainLayout->addLayout(autoRow);
+
     auto *buttons = new QHBoxLayout();
     writeButton = new QPushButton(tr("Write Corrected TBC..."), this);
     writeButton->setToolTip(tr("Write a new .tbc with these corrections baked in (metadata and chroma TBC "
@@ -257,6 +278,7 @@ void DeghostDialog::buildUi()
 
     connect(closeButton, &QPushButton::clicked, this, &QDialog::hide);
     connect(writeButton, &QPushButton::clicked, this, [this]() { writeTbc(false); });
+    connect(autoButton, &QPushButton::clicked, this, &DeghostDialog::startAuto);
     connect(addStageButton, &QToolButton::clicked, this, [this]() {
         Stage *st = addStage();
         tabs->setCurrentWidget(st->page);
@@ -534,9 +556,12 @@ void DeghostDialog::clearSource()
 void DeghostDialog::updateEnables()
 {
     const bool haveSource = !lumaFile.isEmpty();
-    const bool busy = estimateWatcher.isRunning();
-    deghostGroup->setEnabled(haveSource);
+    const bool busy = estimateWatcher.isRunning() || autoWatcher.isRunning();
+    deghostGroup->setEnabled(haveSource && !autoWatcher.isRunning());
     addStageButton->setEnabled(haveSource);
+    autoButton->setEnabled(haveSource && !busy);
+    autoMeasureOn->setEnabled(haveSource && !busy);
+    detectorCombo->setEnabled(haveSource && !busy);
     for (Stage *st : stages) {
         st->detectHere->setEnabled(haveSource && !busy);
         st->detectAll->setEnabled(haveSource && !busy);
@@ -589,12 +614,55 @@ void DeghostDialog::startEstimate(Stage &st, bool wholeTape)
     if (wholeTape) options.sampleFields = 600;
     options.before = chainBefore(st);  // measure what the earlier stages left
     options.wholePictureOnly = st.measureOn->currentIndex() == 1;
+    options.neural = detectorCombo->currentIndex() == 1;
     estimating = &st;
     estimateWatcher.setFuture(QtConcurrent::run([file, geo, f0, f1, options]() {
         return Deghost::estimate(file, geo, f0, f1, options);
     }));
     updateEnables();
     updateStatus(st);
+}
+
+void DeghostDialog::startAuto()
+{
+    if (lumaFile.isEmpty() || estimateWatcher.isRunning() || autoWatcher.isRunning()) return;
+    const QString file = lumaFile;
+    const Deghost::Geometry geo = geometry;
+    const qint32 f1 = fields;
+    Deghost::EstimateOptions options;
+    options.sampleFields = 600;
+    options.wholePictureOnly = autoMeasureOn->currentIndex() == 1;
+    options.neural = detectorCombo->currentIndex() == 1;
+    autoWatcher.setFuture(QtConcurrent::run([file, geo, f1, options]() {
+        return Deghost::autoDeghost(file, geo, 0, f1, options);
+    }));
+    autoButton->setText(tr("Analysing the tape..."));
+    updateEnables();
+}
+
+void DeghostDialog::autoFinished()
+{
+    const std::vector<Deghost::EstimateResult> results = autoWatcher.result();
+    autoButton->setText(tr("Auto Deghost"));
+    // Replace the stages: keep the first one, drop the rest, then one stage per level found
+    while (stages.size() > 1) removeStage(static_cast<int>(stages.size()) - 1);
+    resetStage(*stages[0]);
+    stages[0]->measureOn->setCurrentIndex(autoMeasureOn->currentIndex());
+    if (results.empty()) {
+        updateEnables();
+        updateStatus(*stages[0]);
+        stages[0]->status->setText(tr("Auto Deghost: no significant ghost found."));
+        emitChanged();
+        return;
+    }
+    for (size_t k = 0; k < results.size(); k++) {
+        Stage *st = k == 0 ? stages[0] : addStage();
+        st->measureOn->setCurrentIndex(autoMeasureOn->currentIndex());
+        applyEstimate(*st, results[k]);
+        st->status->setText(tr("Auto, level %1 of %2: ").arg(k + 1).arg(results.size()) + st->status->text());
+    }
+    tabs->setCurrentIndex(0);
+    updateEnables();
 }
 
 void DeghostDialog::estimateFinished()

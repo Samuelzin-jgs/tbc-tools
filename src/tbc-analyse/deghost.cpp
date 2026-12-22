@@ -11,6 +11,7 @@
 ************************************************************************/
 
 #include "deghost.h"
+#include "deghostnet.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -145,6 +146,8 @@ bool solve(std::vector<std::vector<double>> a, std::vector<double> b, std::vecto
 
 // Largest echo amplitude detection may report: the inverse IIR needs |amp| < 1
 constexpr double kMaxAmp = 0.95;
+// Closest pre-echo detection looks for (samples)
+constexpr double kPreMin = 12.0;
 
 double absTapSum(const std::vector<Kernel> &ks)
 {
@@ -530,7 +533,7 @@ public:
             // |1 + sum a e^-jwt|^2, with each cross term weighted by the window overlap at its lag
             double p = 1.0;
             for (size_t a = 0; a < echoes.size(); a++) {
-                p += echoes[a].amp * echoes[a].amp + 2.0 * echoes[a].amp * overlapAt(echoes[a].tau) * std::cos(wv * echoes[a].tau);
+                p += echoes[a].amp * echoes[a].amp + 2.0 * echoes[a].amp * overlapAt(std::abs(echoes[a].tau)) * std::cos(wv * echoes[a].tau);
                 for (size_t b = 0; b < a; b++) {
                     const double d = echoes[a].tau - echoes[b].tau;
                     p += 2.0 * echoes[a].amp * echoes[b].amp * overlapAt(std::abs(d)) * std::cos(wv * d);
@@ -546,6 +549,18 @@ public:
         double e = 0.0;
         for (double x : v) e += x * x;
         return e / m;
+    }
+
+    // Shape of the spectrum over the band with its cubic trend taken out: the neural detector's input
+    std::vector<float> bandResidual() const
+    {
+        std::vector<double> v = logPower;
+        for (const auto &b : basis) {
+            double d = 0.0;
+            for (size_t i = 0; i < v.size(); i++) d += v[i] * b[i];
+            for (size_t i = 0; i < v.size(); i++) v[i] -= d * b[i];
+        }
+        return std::vector<float>(v.begin(), v.end());
     }
 
     qint32 lines = 0;
@@ -611,7 +626,11 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
     while (i < g.activeVideoStart && avg[i] < mid) i++;
     const qint32 e0 = i + 4;
     const qint32 e1 = g.activeVideoStart - 2;
-    // A few copies of the line give the inverse filter history to settle before the last one
+    // Start of the sync pulse, for the front porch before it (where a pre-echo of it lands)
+    qint32 fall = 0;
+    while (fall < std::min(60, w) && avg[fall] >= mid) fall++;
+    // Copies of the line give the inverse filters history to settle: the forward one runs from the
+    // first copy, the backward one (pre-echoes) from the last, and the third copy is measured
     constexpr qint32 kEdgeLines = 4;
     // The edge only judges short echoes; a long one would need far more history to settle
     constexpr double kEdgeTauMax = 200.0;
@@ -621,30 +640,44 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
         std::vector<float> st = stream;
         std::vector<Kernel> ks;
         for (const Echo &e : echoes) {
-            if (e.tau <= kEdgeTauMax) ks.push_back(kernelFromEcho(e));
+            if (std::abs(e.tau) <= kEdgeTauMax) ks.push_back(kernelFromEcho(e));
         }
         applyDeghost(st.data(), static_cast<qint64>(st.size()), ks, ref);
-        double e = 0.0;
-        const qint32 last = (kEdgeLines - 1) * w;
-        for (qint32 n = last + e0; n < last + e1; n++) e += (st[n] - ref) * (st[n] - ref);
-        return e;
+        // Flatness of each porch around its own level: the measured reference itself is off when
+        // a pre-echo copies the start of the picture onto the back porch
+        auto spread = [&](qint32 a, qint32 b) {
+            if (b - a < 2) return 0.0;
+            double m = 0.0;
+            for (qint32 n = a; n < b; n++) m += st[n];
+            m /= (b - a);
+            double e = 0.0;
+            for (qint32 n = a; n < b; n++) e += (st[n] - m) * (st[n] - m);
+            return e;
+        };
+        const qint32 mid3 = 2 * w;
+        return spread(mid3 + e0, mid3 + e1) + spread(mid3 + g.activeVideoEnd + 3, mid3 + w + fall - 3);
     };
     // A long echo copies the whole sync pulse into the picture, and the averaged line keeps that
     // copy sharp: the height of its edges against the real ones gives the amplitude directly,
     // where the spectrum only sees a weak ripple. Returns 0 when the copy is not inside the picture.
     auto syncCopyAmp = [&](double tau) {
-        constexpr qint32 kt0 = -12;   // from just before the falling edge (wraps into the previous line)
-        if (tau + kt0 < g.activeVideoStart + 4 || tau + e0 + 1 > g.activeVideoEnd - 4) return 0.0;
+        // Each edge of the sync pulse on its own, wherever its copy lands inside the picture.
+        // A pre-echo (negative tau) puts the copy of the next line's sync near the end of this one.
+        const double pos = tau < 0.0 ? w + tau : tau;
         const qint32 base = 2 * w;
-        const qint32 ti = static_cast<qint32>(tau);
+        const qint32 ti = static_cast<qint32>(std::floor(tau));
         const double f = tau - ti;
         auto at = [&](qint32 n) { return stream[n] * (1.0 - f) + stream[n + 1] * f; };
         double num = 0.0, den = 0.0;
-        for (qint32 k = kt0; k < e0; k++) {
-            const double dt = stream[base + k + 1] - stream[base + k];
-            const double da = at(base + ti + k + 1) - at(base + ti + k);
-            num += da * dt;
-            den += dt * dt;
+        for (const qint32 edge : {fall, e0 - 4}) {
+            constexpr qint32 kHalf = 10;
+            if (pos + edge - kHalf < g.activeVideoStart + 4 || pos + edge + kHalf + 1 > g.activeVideoEnd - 4) continue;
+            for (qint32 k = edge - kHalf; k < edge + kHalf; k++) {
+                const double dt = stream[base + k + 1] - stream[base + k];
+                const double da = at(base + ti + k + 1) - at(base + ti + k);
+                num += da * dt;
+                den += dt * dt;
+            }
         }
         return den > 0.0 ? num / den : 0.0;
     };
@@ -662,17 +695,72 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
     const double tauMin = options.before.empty() ? SINC_BEFORE + 2 : 12;
     // An echo leaves a ripple of period fs/tau in the spectrum of a ~760-sample line: about half the line is the most it resolves
     const double tauMax = 360.0;
+
+    // Neural detector: the network proposes echoes, the same score as below checks and refines each
+    std::vector<DeghostNet::Candidate> candidates;
+    QString neuralNote;
+    if (options.neural) {
+        // Same features as tools/deghost-net/features.py
+        std::vector<float> line(w);
+        const qint32 xa = std::max(0, g.activeVideoStart - 24), xb = std::max(xa + 1, g.activeVideoStart - 4);
+        std::vector<double> porch(avg.begin() + xa, avg.begin() + xb);
+        std::sort(porch.begin(), porch.end());
+        const double lref = porch[(porch.size() - 1) / 2];
+        const double tip = *std::min_element(avg.begin(), avg.begin() + std::min(60, w));
+        for (qint32 k = 0; k < w; k++) line[k] = static_cast<float>((avg[k] - lref) / std::max(lref - tip, 1.0));
+        candidates = DeghostNet::propose(line, spec.bandResidual(), 0.2, &neuralNote);
+        if (!neuralNote.isEmpty()) neuralNote += QStringLiteral("; used the classical detector");
+    }
+    const bool useNet = options.neural && neuralNote.isEmpty();
+    std::vector<bool> candidateUsed(candidates.size(), false);
+    // The network also finds weaker echoes, and several in one pass
+    const qint32 maxEchoes = useNet ? std::max(options.maxEchoes, 4) : options.maxEchoes;
     std::vector<Echo> found;
-    for (qint32 echo = 0; echo < options.maxEchoes; echo++) {
+    for (qint32 echo = 0; echo < maxEchoes;) {   // counts echoes taken: a rejected candidate does not use one up
         struct Best {
             double e = std::numeric_limits<double>::max();
             double tau = 0.0, amp = 0.0;
         };
-        const qint32 nt = static_cast<qint32>((tauMax - tauMin) / 0.25) + 1;
+        Best best;
+        double probability = 0.0;
+        if (useNet) {
+            // Each candidate not taken yet: tau +/- 0.5 in 0.05, amp +/- 0.06 in 0.004 around the network's guess
+            const qint32 nc = std::min<qint32>(8, static_cast<qint32>(candidates.size()));
+            std::vector<Best> perCand(nc * 21);
+            parallelFor(nc * 21, [&](qint32 idx) {
+                const qint32 c = idx / 21;
+                Best b;
+                const double tau = candidates[c].tau + (idx % 21 - 10) * 0.05;
+                if (candidateUsed[c] || std::abs(tau) < tauMin || (tau < 0.0 && -tau < kPreMin)) { perCand[idx] = b; return; }
+                std::vector<Echo> e = found;
+                e.push_back({tau, 0.0});
+                for (qint32 ai = -15; ai <= 15; ai++) {
+                    e.back().amp = std::clamp(candidates[c].amp + ai * 0.004, -kMaxAmp, kMaxAmp);
+                    if (e.back().amp == 0.0) continue;
+                    const double v = score(e);
+                    if (v < b.e) b = {v, tau, e.back().amp};
+                }
+                perCand[idx] = b;
+            });
+            qint32 bestCand = -1;
+            for (qint32 idx = 0; idx < nc * 21; idx++) {
+                if (perCand[idx].e < best.e) { best = perCand[idx]; bestCand = idx / 21; }
+            }
+            if (bestCand < 0) break;
+            candidateUsed[bestCand] = true;
+            probability = candidates[bestCand].probability;
+        } else {
+        // Both signs: a negative delay is a pre-echo. The spectrum cannot tell them apart, the edges
+        // of the sync pulse can (and, further out, the copy of the sync pulse in the picture)
+        const qint32 half = static_cast<qint32>((tauMax - tauMin) / 0.25) + 1;
+        const qint32 nt = 2 * half;
         std::vector<Best> perTau(nt);
         parallelFor(nt, [&](qint32 ti) {
             std::vector<Echo> e = found;
-            e.push_back({tauMin + ti * 0.25, 0.0});
+            const double mag = tauMin + (ti % half) * 0.25;
+            // A pre-echo closer than ~0.85 us looks just like the VHS response's own pre-shoot
+            if (ti >= half && mag < kPreMin) { perTau[ti] = Best(); return; }
+            e.push_back({ti < half ? mag : -mag, 0.0});
             Best b;
             for (qint32 ai = -47; ai <= 47; ai++) {
                 if (ai == 0) continue;
@@ -682,7 +770,7 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
             }
             perTau[ti] = b;
         });
-        Best best;
+        best = Best();
         for (const Best &b : perTau) {
             if (b.e < best.e) best = b;
         }
@@ -691,7 +779,7 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
         parallelFor(21, [&](qint32 ti) {
             Best b = best;
             const double tau = best.tau + (ti - 10) * 0.05;
-            if (tau < tauMin) {
+            if (std::abs(tau) < tauMin) {
                 fine[ti] = b;
                 return;
             }
@@ -707,33 +795,91 @@ EstimateResult estimateFromPicture(RawTbcReader &reader, const Geometry &g, qint
         for (const Best &b : fine) {
             if (b.e < best.e) best = b;
         }
+        }
         double sumAbs = std::abs(best.amp);
         for (const Echo &e : found) sumAbs += std::abs(e.amp);
-        // Needs to take away a clear part of the ripple, and keep the inverse stable
-        if (cur / best.e < 1.15 || std::abs(best.amp) < 0.03 || sumAbs >= kMaxAmp) break;
+        // Needs to take away a clear part of the ripple, and keep the inverse stable. An echo the
+        // network is sure of needs less proof, which is how it gets the subtle ones.
+        const double minGain = !useNet ? 1.15 : probability >= 0.5 ? 1.02 : 1.10;
+        const double minAmp = useNet ? 0.012 : 0.03;
+        if (cur / best.e < minGain || std::abs(best.amp) < minAmp || sumAbs > kMaxAmp + 1e-9) {
+            if (useNet) continue;   // the next candidate may still be real
+            break;
+        }
         // A short echo must also clean the sync edge, not only the spectrum
-        if (haveEdge && best.tau < e1 - e0) {
+        if (haveEdge && std::abs(best.tau) < e1 - e0) {
             std::vector<Echo> with = found;
             with.push_back({best.tau, best.amp});
-            if (edgeError(with) > 0.9 * edgeError(found)) break;
+            if (edgeError(with) > (useNet ? 0.98 : 0.9) * edgeError(found)) {
+                if (useNet) continue;
+                break;
+            }
         }
-        // Past where the spectrum is reliable, take the amplitude from the copy of the sync pulse
+        // Past where the edges judge it, the side the copy of the sync pulse is on gives the sign of
+        // the delay (echo or pre-echo), and its height the amplitude. The network already chose the side.
+        if (!useNet && std::abs(best.tau) > e1 - e0) {
+            const double sp = syncCopyAmp(std::abs(best.tau)), sn = syncCopyAmp(-std::abs(best.tau));
+            if (std::abs(sn) > std::abs(sp)) best.tau = -std::abs(best.tau);
+            else if (std::abs(sp) > std::abs(sn)) best.tau = std::abs(best.tau);
+        }
         const double fromSync = syncCopyAmp(best.tau);
-        if (best.tau > 150.0 && (fromSync > 0) == (best.amp > 0)
+        if (std::abs(best.tau) > 150.0 && (fromSync > 0) == (best.amp > 0)
             && std::abs(fromSync) > std::abs(best.amp) && sumAbs - std::abs(best.amp) + std::abs(fromSync) < kMaxAmp) {
             best.amp = fromSync;
         }
         found.push_back({best.tau, best.amp});
         cur = score(found);
+        echo++;
+    }
+
+    // Joint refinement: each echo again with the others in place (they were found one at a time).
+    // Long ones keep the amplitude from the sync copy, which the spectrum underestimates.
+    for (qint32 sweep = 0; sweep < 2 && found.size() > 1; sweep++) {
+        for (size_t k = 0; k < found.size(); k++) {
+            Echo bestEcho = found[k];
+            double bestScore = cur;
+            const bool keepAmp = std::abs(found[k].tau) > 150.0;
+            for (qint32 ti = -10; ti <= 10; ti++) {
+                std::vector<Echo> e = found;
+                e[k].tau = found[k].tau + ti * 0.05;
+                if (std::abs(e[k].tau) < tauMin) continue;
+                for (qint32 ai = keepAmp ? 0 : -15; ai <= (keepAmp ? 0 : 15); ai++) {
+                    e[k].amp = std::clamp(found[k].amp + ai * 0.002, -kMaxAmp, kMaxAmp);
+                    const double v = score(e);
+                    if (v < bestScore) { bestScore = v; bestEcho = e[k]; }
+                }
+            }
+            found[k] = bestEcho;
+            cur = bestScore;
+        }
     }
 
     for (const Echo &e : found) {
         result.kernels.push_back(kernelFromEcho(e));
         result.echoes.push_back(e);
     }
+    // The reference these kernels work against: the level the back porch settles at once they are
+    // removed. The corrected porch level is affine in the reference used, so two runs solve it.
+    if (!found.empty()) {
+        auto porchAfter = [&](double r) {
+            std::vector<float> st = stream;
+            applyDeghost(st.data(), static_cast<qint64>(st.size()), result.kernels, static_cast<float>(r));
+            double m = 0.0;
+            for (qint32 n = 2 * w + e0; n < 2 * w + e1; n++) m += st[n];
+            return m / std::max(1, e1 - e0);
+        };
+        const double r1 = result.reference, r2 = result.reference + 1000.0;
+        const double m1 = porchAfter(r1), m2 = porchAfter(r2);
+        const double slope = (m2 - m1) / (r2 - r1);
+        if (std::abs(1.0 - slope) > 1e-3) {
+            const double r = (m1 - slope * r1) / (1.0 - slope);
+            if (std::isfinite(r) && r > 0.0 && r < 65535.0) result.reference = r;
+        }
+    }
     result.residualPercent = raw > 0.0 ? 100.0 * cur / raw : 100.0;
     result.ok = true;
     result.message = found.empty() ? QStringLiteral("No significant ghost found") : QStringLiteral("OK");
+    if (!neuralNote.isEmpty()) result.message += QStringLiteral(" (") + neuralNote + QStringLiteral(")");
     return result;
 }
 
@@ -896,7 +1042,8 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
     // No blank VBI lines, or lines the decoder blanked (no noise at all, so no signal to measure):
     // measure on the whole picture instead
     Template t;
-    if (options.wholePictureOnly
+    // The neural detector works on the whole picture (its features come from there)
+    if (options.wholePictureOnly || options.neural
         || !buildTemplate(reader, g, firstField, lastField, options.sampleFields, t)
         || t.noise < 15.0) {
         return estimateFromPicture(reader, g, firstField, lastField, options);
@@ -916,9 +1063,10 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
     const qint32 e0 = i + 12;
     const qint32 e1 = g.activeVideoEnd;
 
-    // Two copies of the template so the IIR has a "past"
-    std::vector<float> stream(2 * w);
-    for (qint32 k = 0; k < w; k++) stream[k] = stream[w + k] = static_cast<float>(t.line[k]);
+    // Three copies of the template: the forward IIR gets a past, the backward one (pre-echoes) a
+    // future, and the middle copy is measured
+    std::vector<float> stream(3 * w);
+    for (qint32 k = 0; k < w; k++) stream[k] = stream[w + k] = stream[2 * w + k] = static_cast<float>(t.line[k]);
 
     auto run = [&](const std::vector<Kernel> &ks) {
         std::vector<float> s = stream;
@@ -946,14 +1094,18 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
             double e = std::numeric_limits<double>::max();
             double tau = 0.0, amp = 0.0;
         };
-        std::vector<Best> perTau(tauMax - tauMin);
-        parallelFor(tauMax - tauMin, [&](qint32 idx) {
-            const double tau = tauMin + idx;
+        // Both signs: negative delays are pre-echoes. Amplitude in 0.02 steps here; the fine pass
+        // below covers the step
+        const qint32 span = tauMax - tauMin;
+        std::vector<Best> perTau(2 * span);
+        parallelFor(2 * span, [&](qint32 idx) {
+            const double tau = idx < span ? tauMin + idx : -(tauMin + (idx - span));
+            Best b;
+            if (tau < 0.0 && -tau < kPreMin) { perTau[idx] = b; return; }   // VHS pre-shoot, not a pre-echo
             std::vector<Kernel> e = ks;
             e.push_back(Kernel());
-            Best b;
-            for (qint32 ai = -95; ai <= 95; ai++) {
-                const double amp = ai * 0.01;
+            for (qint32 ai = -47; ai <= 47; ai++) {
+                const double amp = ai * 0.02;
                 e.back() = kernelFromEcho({tau, amp});
                 const double v = err(e);
                 if (v < b.e) b = {v, tau, amp};
@@ -970,7 +1122,7 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
         parallelFor(61, [&](qint32 ti) {
             const double tau = coarse.tau + (ti - 30) * 0.05;
             Best b = coarse;
-            if (tau < tauMin) {
+            if (std::abs(tau) < tauMin) {
                 fine[ti] = b;
                 return;
             }
@@ -995,8 +1147,10 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
         cur = best.e;
     }
 
-    // FIR refinement by least squares (all echoes jointly)
-    if (options.firHalfWidth > 0 && !ks.empty()) {
+    // FIR refinement by least squares (all echoes jointly); its taps only look back, so not with pre-echoes
+    bool anyPre = false;
+    for (const Echo &e : result.echoes) anyPre = anyPre || e.tau < 0.0;
+    if (options.firHalfWidth > 0 && !ks.empty() && !anyPre) {
         const qint32 m = options.firHalfWidth;
         const qint32 l = 2 * m + 1;
         std::vector<qint32> starts;
@@ -1082,6 +1236,25 @@ EstimateResult estimate(const QString &tbcFileName, const Geometry &g, qint32 fi
     result.ok = true;
     result.message = ks.empty() ? QStringLiteral("No significant ghost found") : QStringLiteral("OK");
     return result;
+}
+
+std::vector<EstimateResult> autoDeghost(const QString &tbcFileName, const Geometry &g,
+                                        qint32 firstField, qint32 lastField, const EstimateOptions &options,
+                                        qint32 maxStages)
+{
+    std::vector<EstimateResult> stages;
+    EstimateOptions o = options;
+    for (qint32 s = 0; s < maxStages; s++) {
+        const EstimateResult r = estimate(tbcFileName, g, firstField, lastField, o);
+        if (!r.ok || r.kernels.empty()) break;
+        stages.push_back(r);
+        Settings st;
+        st.deghostEnabled = true;
+        st.kernels = r.kernels;
+        st.reference = r.reference;
+        o.before.push_back(st);
+    }
+    return stages;
 }
 
 bool writeCorrectedTbc(const QString &inputTbc, const QString &outputTbc, const Geometry &g,

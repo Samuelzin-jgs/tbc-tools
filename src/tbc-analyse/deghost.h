@@ -76,6 +76,7 @@ struct EstimateOptions {
     qint32 pictureFields = 120;  // fields searched for echoes that are only in the picture (0 = off)
     Chain before;                // stages already applied: measure what is left after them
     bool wholePictureOnly = false;  // skip the VBI and measure on the whole picture
+    bool neural = false;            // neural detector proposes the echoes (whole picture only)
 };
 
 struct EstimateResult {
@@ -110,6 +111,12 @@ private:
 // Measures the ghost from the blank VBI lines of fields [firstField, lastField)
 EstimateResult estimate(const QString &tbcFileName, const Geometry &geometry,
                         qint32 firstField, qint32 lastField, const EstimateOptions &options);
+
+// Auto deghost: measures, adds a stage with what it found, measures what is left after it, and
+// so on until nothing significant is left or maxStages is reached. One result per stage found.
+std::vector<EstimateResult> autoDeghost(const QString &tbcFileName, const Geometry &geometry,
+                                        qint32 firstField, qint32 lastField, const EstimateOptions &options,
+                                        qint32 maxStages = 5);
 
 // Measures only the reference (blanking) level, fast
 double measureReference(const QString &tbcFileName, const Geometry &geometry,
