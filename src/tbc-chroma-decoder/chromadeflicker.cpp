@@ -50,13 +50,29 @@ bool isFourFsc(const TbcMetaData::VideoParameters &vp)
     return vp.sampleRate > 0.0 && std::abs(vp.sampleRate / (4.0 * fsc) - 1.0) < 0.01;
 }
 
-constexpr qint32 kBlock = 36;   // samples per chroma block (9 subcarrier cycles)
+// PAL alternates the V axis from line to line, and its decoders average a line with the next, so
+// a phase error that is the same on every line cancels out of the decoded picture (becoming only
+// a small loss of saturation). What shows as a hue error is a phase error of opposite sign on the
+// two kinds of line. The burst tells them apart: from a line to the next it steps by 0 degrees one
+// way and 180 the other (a quarter-cycle advance plus or minus its swing). Returns true when the
+// even lines of the field are the ones followed by a 0 degree step.
+bool evenLinesFirst(const quint16 *field, const TbcMetaData::VideoParameters &vp, qint32 lines)
+{
+    const qint32 w = vp.fieldWidth;
+    const qint32 b0 = vp.colourBurstStart + 4, b1 = vp.colourBurstEnd - 4;
+    if (b1 - b0 < 8) return true;
+    double sum = 0.0;
+    cplx prev = demod(field + static_cast<qsizetype>(lines / 12) * w + b0, (b1 - b0) / 4);
+    for (qint32 y = lines / 12; y + 1 < lines - 4; y++) {
+        const cplx next = demod(field + static_cast<qsizetype>(y + 1) * w + b0, (b1 - b0) / 4);
+        const double step = (next * std::conj(prev)).real();
+        sum += y % 2 == 0 ? step : -step;
+        prev = next;
+    }
+    return sum >= 0.0;
+}
 
-// Burst-referenced chroma of one field, on a grid of lines x blocks
-struct Grid {
-    qint32 lines = 0, blocks = 0;
-    std::vector<cplx> c;
-};
+constexpr qint32 kBlock = 36;   // samples per chroma block (9 subcarrier cycles)
 
 Grid makeGrid(const SourceVideo::Data &data, const TbcMetaData::VideoParameters &vp)
 {
@@ -69,13 +85,18 @@ Grid makeGrid(const SourceVideo::Data &data, const TbcMetaData::VideoParameters 
     g.lines = l1 - l0;
     g.blocks = (x1 - x0) / kBlock;
     g.c.resize(static_cast<size_t>(g.lines) * g.blocks);
+    const bool evenFirst = evenLinesFirst(data.constData(), vp, vp.fieldHeight);
     for (qint32 y = 0; y < g.lines; y++) {
+        // Seen as the decoder sees it: the other kind of line mirrored, so a hue error reads the
+        // same on both and a phase error common to both cancels
+        const bool mirror = vp.system != NTSC && ((y + l0) % 2 == 0) != evenFirst;
         const quint16 *line = data.constData() + static_cast<qsizetype>(y + l0) * w;
         const cplx burst = demod(line + b0, (b1 - b0) / 4);
         const double bm = std::abs(burst);
         for (qint32 b = 0; b < g.blocks; b++) {
             const cplx p = demod(line + x0 + b * kBlock, kBlock / 4);
-            g.c[static_cast<size_t>(y) * g.blocks + b] = bm > 0.0 ? p * std::conj(burst) / bm : cplx(0.0);
+            const cplx v = bm > 0.0 ? p * std::conj(burst) / bm : cplx(0.0);
+            g.c[static_cast<size_t>(y) * g.blocks + b] = mirror ? std::conj(v) : v;
         }
     }
     return g;
@@ -192,10 +213,13 @@ void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &v
     const qint32 x1 = std::min(w - 1, vp.activeVideoEnd + 8);
     if (x1 - x0 < 8) return;
     // With the subcarrier at fs/4, (x[n-1] - x[n+1]) / 2 is the chroma shifted by 90 degrees,
-    // so x cos t + q sin t delays its phase by t, which turns the demodulated hue by +t
-    const double c = std::cos(degrees * M_PI / 180.0), s = std::sin(degrees * M_PI / 180.0);
+    // so x cos t + q sin t delays its phase by t, which turns the demodulated phase by +t
+    // Opposite turns on the two kinds of line (see evenLinesFirst): that is what moves the decoded hue
+    const double c = std::cos(degrees * M_PI / 180.0), s0 = std::sin(degrees * M_PI / 180.0);
+    const bool evenFirst = evenLinesFirst(field.constData(), vp, lines);
     std::vector<double> line(x1 - x0 + 2);
     for (qint32 y = 0; y < lines; y++) {
+        const double s = vp.system == NTSC || (y % 2 == 0) == evenFirst ? s0 : -s0;   // NTSC has no V switch
         quint16 *d = field.data() + static_cast<qsizetype>(y) * w;
         double mean = 0.0;
         for (qint32 n = x0 - 1; n <= x1; n++) {
@@ -215,6 +239,45 @@ double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID)
 {
     if (fieldPhaseID < 1 || fieldPhaseID >= errors.size()) return 0.0;
     return -errors[fieldPhaseID];
+}
+
+const Grid &FieldStabiliser::grid(SourceVideo &video, const TbcMetaData::VideoParameters &vp, qint32 fieldNumber)
+{
+    auto it = cache.find(fieldNumber);
+    if (it != cache.end()) return it->second;
+    // Forget fields far from where we are (callers only look 4 fields around the one they need)
+    if (cache.size() > 48) {
+        for (auto i = cache.begin(); i != cache.end();) i = std::abs(i->first - fieldNumber) > 16 ? cache.erase(i) : std::next(i);
+    }
+    return cache.emplace(fieldNumber, makeGrid(video.getVideoField(fieldNumber), vp)).first->second;
+}
+
+double FieldStabiliser::correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
+                                   qint32 fieldNumber)
+{
+    const qint32 fields = std::min(metaData.getNumberOfFields(), video.getNumberOfAvailableFields());
+    if (phaseErrors.isEmpty() || fieldNumber < 1 || fieldNumber > fields) return 0.0;
+    const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
+    auto phaseCorrection = [&](qint32 f) { return correctionFor(phaseErrors, metaData.getField(f).fieldPhaseID); };
+    const double base = phaseCorrection(fieldNumber);
+    const Grid &g = grid(video, vp, fieldNumber);
+    // Error of this field against each neighbour, both already corrected per phase. The median
+    // keeps a scene cut on one side from pulling the field.
+    std::vector<double> errors;
+    for (const qint32 k : {-4, -2, 2, 4}) {
+        const qint32 n = fieldNumber + k;
+        if (n < 1 || n > fields) continue;
+        const double h = hueChange(grid(video, vp, n), g);
+        if (std::isnan(h)) continue;
+        errors.push_back(std::remainder(h + base - phaseCorrection(n), 360.0));
+    }
+    if (errors.empty()) return base;
+    std::sort(errors.begin(), errors.end());
+    const size_t m = errors.size() / 2;
+    const double own = errors.size() % 2 ? errors[m] : (errors[m - 1] + errors[m]) / 2.0;
+    // Measured against neighbours that have errors of their own, the estimate overshoots: 0.7
+    // left the least flicker in the decoded picture of a test tape (8.6 -> 3.7 degrees per field)
+    return base - 0.7 * own;
 }
 
 } // namespace ChromaDeflicker

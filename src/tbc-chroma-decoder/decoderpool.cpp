@@ -250,7 +250,8 @@ bool DecoderPool::getInputFrames(qint32 &startFrameNumber, QVector<SourceField> 
     if (!deflickerErrors.isEmpty()) {
         const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
         for (SourceField &f : fields) {
-            ChromaDeflicker::rotateField(f.data, vp, ChromaDeflicker::correctionFor(deflickerErrors, f.field.fieldPhaseID));
+            if (f.fieldNumber < 1) continue;   // padding before the start
+            ChromaDeflicker::rotateField(f.data, vp, deflickerStabiliser.correction(sourceVideo, metaData, deflickerErrors, f.fieldNumber));
         }
     }
 

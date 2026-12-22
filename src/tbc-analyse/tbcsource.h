@@ -34,6 +34,7 @@
 // Chroma decoder includes
 #include "palcolour.h"
 #include "comb.h"
+#include "chromadeflicker.h"
 #include "monodecoder.h"
 #include "secamdecoder.h"
 #include "secampredemoddecoder.h"
@@ -263,6 +264,7 @@ private:
     // Chroma deflicker: hue error of each field phase, measured on first use for this source
     QVector<double> deflickerErrors;
     bool deflickerMeasured = false;
+    ChromaDeflicker::FieldStabiliser deflickerStabiliser;
     SourceMode sourceMode;
     TbcMetaData metaData;
     QString currentSourceFilename;

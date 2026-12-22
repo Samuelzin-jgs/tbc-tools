@@ -24,6 +24,9 @@
 #define CHROMADEFLICKER_H
 
 #include <QVector>
+#include <complex>
+#include <map>
+#include <vector>
 
 #include "sourcevideo.h"
 #include "tbcmetadata.h"
@@ -39,6 +42,26 @@ void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &v
 
 // Correction for a field: minus its measured error (0 if unknown)
 double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID);
+
+// Burst-referenced chroma of one field on a coarse grid (lines x blocks)
+struct Grid {
+    qint32 lines = 0, blocks = 0;
+    std::vector<std::complex<double>> c;
+};
+
+// Some tapes also turn the hue of each field on its own (an unsteady burst): this measures each
+// field against its neighbours of the same parity (f-4, f-2, f+2, f+4), on top of the per-phase
+// errors. Keeps the fields it measured for the next calls, so decoding in order reads each once.
+class FieldStabiliser {
+public:
+    // Total correction (degrees) for field fieldNumber (1-based): the per-phase one plus its own
+    double correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
+                      qint32 fieldNumber);
+
+private:
+    const Grid &grid(SourceVideo &video, const TbcMetaData::VideoParameters &vp, qint32 fieldNumber);
+    std::map<qint32, Grid> cache;
+};
 
 } // namespace ChromaDeflicker
 

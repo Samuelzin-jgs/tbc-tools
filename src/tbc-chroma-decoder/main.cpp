@@ -237,7 +237,7 @@ int main(int argc, char *argv[])
                                       QCoreApplication::translate("main", "gain"));
     parser.addOption(lumaGainOption);
     QCommandLineOption chromaDeflickerOption(QStringList() << "chroma-deflicker",
-                                             QCoreApplication::translate("main", "Chroma deflicker: undo the hue error of each field phase (N-Linha and similar tapes; default: metadata)"));
+                                             QCoreApplication::translate("main", "Chroma deflicker: undo the hue error of each field (unsteady burst, N-Linha and similar tapes; default: metadata)"));
     parser.addOption(chromaDeflickerOption);
     QCommandLineOption noChromaDeflickerOption(QStringList() << "no-chroma-deflicker",
                                                QCoreApplication::translate("main", "Turn the chroma deflicker off even if the metadata asks for it"));

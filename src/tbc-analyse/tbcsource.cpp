@@ -2126,13 +2126,16 @@ void TbcSource::applyChromaDeflicker(QVector<SourceField> &fields)
 {
     const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
     if (!vp.chromaDeflicker) return;
+    SourceVideo &video = sourceMode == ONE_SOURCE ? sourceVideo : chromaSourceVideo;
     if (!deflickerMeasured) {
-        deflickerErrors = ChromaDeflicker::measure(sourceMode == ONE_SOURCE ? sourceVideo : chromaSourceVideo, metaData);
+        deflickerErrors = ChromaDeflicker::measure(video, metaData);
+        deflickerStabiliser = ChromaDeflicker::FieldStabiliser();
         deflickerMeasured = true;
     }
     if (deflickerErrors.isEmpty()) return;
     for (SourceField &f : fields) {
-        ChromaDeflicker::rotateField(f.data, vp, ChromaDeflicker::correctionFor(deflickerErrors, f.field.fieldPhaseID));
+        if (f.fieldNumber < 1) continue;
+        ChromaDeflicker::rotateField(f.data, vp, deflickerStabiliser.correction(video, metaData, deflickerErrors, f.fieldNumber));
     }
 }
 
