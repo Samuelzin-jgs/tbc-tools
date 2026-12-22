@@ -68,6 +68,8 @@ DeghostDialog::~DeghostDialog()
     for (Stage *st : stages) delete st;
 }
 
+constexpr double kDefaultDelay1 = 80.0, kDefaultDelay2 = 170.0;   // samples, a new stage's echoes
+
 namespace {
 // The arrow keys (and the arrows, and the wheel) step the digit just left of the text cursor:
 // put the cursor after any digit to change that decimal place
@@ -285,8 +287,16 @@ DeghostDialog::Stage *DeghostDialog::addStage()
                           "Up/Down change the digit left of the cursor"));
         return sp;
     };
-    auto makeEcho = [&](int row, const QString &echo, QSlider *&delay, QSlider *&lines, QSlider *&amp,
-                        QDoubleSpinBox *&tauBox, QSpinBox *&linesBox, QDoubleSpinBox *&ampBox) {
+    // A reset beside each number: back to the stage's default (what resetStage sets)
+    auto addReset = [&](int row, std::function<void()> reset) {
+        auto *b = new QToolButton(st->page);
+        b->setText(tr("Reset"));
+        b->setToolTip(tr("Back to the default"));
+        connect(b, &QToolButton::clicked, this, reset);
+        sliders->addWidget(b, row, 3);
+    };
+    auto makeEcho = [&](int row, const QString &echo, double defaultDelay, QSlider *&delay, QSlider *&lines,
+                        QSlider *&amp, QDoubleSpinBox *&tauBox, QSpinBox *&linesBox, QDoubleSpinBox *&ampBox) {
         delay = makeSlider(row, tr("Horizontal delay (samples):"), -6000, 6000,
                            tr("%1 delay along the line, -300 to 300 samples (negative: pre-echo)").arg(echo));
         lines = makeSlider(row + 1, tr("Vertical delay (lines):"), -300, 300,
@@ -298,13 +308,18 @@ DeghostDialog::Stage *DeghostDialog::addStage()
         sliders->addWidget(tauBox, row, 2);
         sliders->addWidget(linesBox, row + 1, 2);
         sliders->addWidget(ampBox, row + 2, 2);
+        QDoubleSpinBox *t = tauBox, *a = ampBox;
+        QSpinBox *l = linesBox;
+        addReset(row, [t, defaultDelay]() { t->setValue(defaultDelay); });
+        addReset(row + 1, [l]() { l->setValue(0); });
+        addReset(row + 2, [a]() { a->setValue(0.0); });
     };
     auto *echo1Label = new QLabel(tr("<b>Echo 1</b>"), st->page);
     sliders->addWidget(echo1Label, 0, 0, 1, 3);
-    makeEcho(1, tr("Echo 1"), st->delaySlider, st->linesSlider, st->ampSlider, st->tau, st->lines, st->amp);
+    makeEcho(1, tr("Echo 1"), kDefaultDelay1, st->delaySlider, st->linesSlider, st->ampSlider, st->tau, st->lines, st->amp);
     st->echo2 = new QCheckBox(tr("Echo 2 (a second copy, corrected together with echo 1)"), st->page);
     sliders->addWidget(st->echo2, 4, 0, 1, 3);
-    makeEcho(5, tr("Echo 2"), st->delaySlider2, st->linesSlider2, st->ampSlider2, st->tau2, st->lines2, st->amp2);
+    makeEcho(5, tr("Echo 2"), kDefaultDelay2, st->delaySlider2, st->linesSlider2, st->ampSlider2, st->tau2, st->lines2, st->amp2);
     sliders->setColumnStretch(1, 1);
     dg->addLayout(sliders);
     dg->addStretch(1);
@@ -412,12 +427,12 @@ void DeghostDialog::resetStage(Stage &st)
     st.haveRefined = false;
     st.refinedKernels.clear();
     st.on->setChecked(false);
-    st.tau->setValue(80.0);
+    st.tau->setValue(kDefaultDelay1);
     st.lines->setValue(0);
     st.lines2->setValue(0);
     st.amp->setValue(0.0);
     st.echo2->setChecked(false);
-    st.tau2->setValue(170.0);
+    st.tau2->setValue(kDefaultDelay2);
     st.amp2->setValue(0.0);
     st.refined->setChecked(false);
     updating = false;
