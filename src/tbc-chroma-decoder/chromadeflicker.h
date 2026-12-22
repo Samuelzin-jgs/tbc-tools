@@ -50,7 +50,7 @@ struct Grid {
 };
 
 // Some tapes also turn the hue of each field on its own (an unsteady burst): this measures each
-// field against its neighbours of the same parity (f-4, f-2, f+2, f+4), on top of the per-phase
+// field against its neighbours of the same parity (f-8 .. f+8), on top of the per-phase
 // errors. Keeps the fields it measured for the next calls, so decoding in order reads each once.
 class FieldStabiliser {
 public:

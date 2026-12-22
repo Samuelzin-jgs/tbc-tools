@@ -246,8 +246,8 @@ const Grid &FieldStabiliser::grid(SourceVideo &video, const TbcMetaData::VideoPa
     auto it = cache.find(fieldNumber);
     if (it != cache.end()) return it->second;
     // Forget fields far from where we are (callers only look 4 fields around the one they need)
-    if (cache.size() > 48) {
-        for (auto i = cache.begin(); i != cache.end();) i = std::abs(i->first - fieldNumber) > 16 ? cache.erase(i) : std::next(i);
+    if (cache.size() > 96) {
+        for (auto i = cache.begin(); i != cache.end();) i = std::abs(i->first - fieldNumber) > 40 ? cache.erase(i) : std::next(i);
     }
     return cache.emplace(fieldNumber, makeGrid(video.getVideoField(fieldNumber), vp)).first->second;
 }
@@ -264,7 +264,8 @@ double FieldStabiliser::correction(SourceVideo &video, const TbcMetaData &metaDa
     // Error of this field against each neighbour, both already corrected per phase. The median
     // keeps a scene cut on one side from pulling the field.
     std::vector<double> errors;
-    for (const qint32 k : {-4, -2, 2, 4}) {
+    for (qint32 k = -8; k <= 8; k += 2) {
+        if (k == 0) continue;
         const qint32 n = fieldNumber + k;
         if (n < 1 || n > fields) continue;
         const double h = hueChange(grid(video, vp, n), g);
@@ -275,9 +276,9 @@ double FieldStabiliser::correction(SourceVideo &video, const TbcMetaData &metaDa
     std::sort(errors.begin(), errors.end());
     const size_t m = errors.size() / 2;
     const double own = errors.size() % 2 ? errors[m] : (errors[m - 1] + errors[m]) / 2.0;
-    // Measured against neighbours that have errors of their own, the estimate overshoots: 0.7
-    // left the least flicker in the decoded picture of a test tape (8.6 -> 3.7 degrees per field)
-    return base - 0.7 * own;
+    // Measured against neighbours that have errors of their own, the estimate overshoots: 0.8 with
+    // 8 neighbours left the least flicker on a test tape (pal2d 8.6 -> 3.2, transform3d 4.3 -> 2.6 degrees)
+    return base - 0.8 * own;
 }
 
 } // namespace ChromaDeflicker
