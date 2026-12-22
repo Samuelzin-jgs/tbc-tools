@@ -181,7 +181,7 @@
       <string>Measures how far the hue of each field in the colour sequence is off from the others and turns it back, so the colour stops flickering from frame to frame (N-Linha and similar tapes). Only the chroma of the picture changes; the burst is left alone.</string>
      </property>
      <property name="text">
-      <string>Chroma deflicker (steady hue from field to field)</string>
+      <string>Chroma deflicker (steady hue and level from field to field)</string>
      </property>
     </widget>
    </item>

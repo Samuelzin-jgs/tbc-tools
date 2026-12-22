@@ -38,7 +38,9 @@ namespace ChromaDeflicker {
 QVector<double> measure(SourceVideo &video, const TbcMetaData &metaData, qint32 maxPairs = 200);
 
 // Rotates the chroma of the active picture of one field by this many degrees
-void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &videoParameters, double degrees);
+// and, on a chroma-only TBC, scales it by gain
+void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &videoParameters, double degrees,
+                 double gain = 1.0);
 
 // Correction for a field: minus its measured error (0 if unknown)
 double correctionFor(const QVector<double> &errors, qint32 fieldPhaseID);
@@ -55,8 +57,9 @@ struct Grid {
 class FieldStabiliser {
 public:
     // Total correction (degrees) for field fieldNumber (1-based): the per-phase one plus its own
+    // gain, if given, gets the chroma gain that steadies its level
     double correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
-                      qint32 fieldNumber);
+                      qint32 fieldNumber, double *gain = nullptr);
 
 private:
     const Grid &grid(SourceVideo &video, const TbcMetaData::VideoParameters &vp, qint32 fieldNumber);

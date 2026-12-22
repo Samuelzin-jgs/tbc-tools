@@ -102,8 +102,9 @@ Grid makeGrid(const SourceVideo::Data &data, const TbcMetaData::VideoParameters 
     return g;
 }
 
-// Hue change (degrees) from field a to field b over the blocks with clear colour in both, or NaN
-double hueChange(const Grid &a, const Grid &b)
+// Hue change (degrees) from field a to field b over the blocks with clear colour in both, or NaN.
+// logLevel, if given, gets the log of the chroma level of b over a on the same blocks.
+double hueChange(const Grid &a, const Grid &b, double *logLevel = nullptr)
 {
     if (a.c.empty() || a.c.size() != b.c.size()) return NAN;
     std::vector<double> mags;
@@ -114,14 +115,18 @@ double hueChange(const Grid &a, const Grid &b)
     std::nth_element(sorted.begin(), sorted.begin() + k, sorted.end());
     const double threshold = sorted[k];
     cplx sum = 0.0;
+    double levelA = 0.0, levelB = 0.0;
     qint32 used = 0;
     for (size_t i = 0; i < a.c.size(); i++) {
         if (mags[i] > threshold && std::abs(b.c[i]) > 0.3 * threshold) {
             sum += b.c[i] * std::conj(a.c[i]);
+            levelA += mags[i];
+            levelB += std::abs(b.c[i]);
             used++;
         }
     }
     if (used < 50 || std::abs(sum) == 0.0) return NAN;
+    if (logLevel) *logLevel = std::log(levelB / levelA);
     return std::arg(sum) * 180.0 / M_PI;
 }
 
@@ -203,11 +208,18 @@ QVector<double> measure(SourceVideo &video, const TbcMetaData &metaData, qint32 
     return theta;
 }
 
-void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &vp, double degrees)
+void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &vp, double degrees, double gain)
 {
-    if (degrees == 0.0 || !isFourFsc(vp)) return;
     const qint32 w = vp.fieldWidth;
     const qint32 lines = w > 0 ? static_cast<qint32>(field.size() / w) : 0;
+    // A gain only for a chroma-only TBC (no sync: it sits at the 32767 offset), where it scales the
+    // chroma alone; in a composite signal it would scale the luma detail too
+    if (gain != 1.0 && lines > 0) {
+        double s = 0.0;
+        for (qint32 y = lines / 4; y < lines * 3 / 4; y++) s += field[static_cast<qsizetype>(y) * w + 20];
+        if (s / (lines * 3 / 4 - lines / 4) < 24000.0) gain = 1.0;
+    }
+    if ((degrees == 0.0 && gain == 1.0) || !isFourFsc(vp)) return;
     // Active picture only: the burst stays as it is, since the decoders lock to it
     const qint32 x0 = std::max(vp.colourBurstEnd + 2, vp.activeVideoStart - 8);
     const qint32 x1 = std::min(w - 1, vp.activeVideoEnd + 8);
@@ -215,7 +227,7 @@ void rotateField(SourceVideo::Data &field, const TbcMetaData::VideoParameters &v
     // With the subcarrier at fs/4, (x[n-1] - x[n+1]) / 2 is the chroma shifted by 90 degrees,
     // so x cos t + q sin t delays its phase by t, which turns the demodulated phase by +t
     // Opposite turns on the two kinds of line (see evenLinesFirst): that is what moves the decoded hue
-    const double c = std::cos(degrees * M_PI / 180.0), s0 = std::sin(degrees * M_PI / 180.0);
+    const double c = gain * std::cos(degrees * M_PI / 180.0), s0 = gain * std::sin(degrees * M_PI / 180.0);
     const bool evenFirst = evenLinesFirst(field.constData(), vp, lines);
     std::vector<double> line(x1 - x0 + 2);
     for (qint32 y = 0; y < lines; y++) {
@@ -253,8 +265,9 @@ const Grid &FieldStabiliser::grid(SourceVideo &video, const TbcMetaData::VideoPa
 }
 
 double FieldStabiliser::correction(SourceVideo &video, const TbcMetaData &metaData, const QVector<double> &phaseErrors,
-                                   qint32 fieldNumber)
+                                   qint32 fieldNumber, double *gain)
 {
+    if (gain) *gain = 1.0;
     const qint32 fields = std::min(metaData.getNumberOfFields(), video.getNumberOfAvailableFields());
     if (phaseErrors.isEmpty() || fieldNumber < 1 || fieldNumber > fields) return 0.0;
     const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
@@ -263,19 +276,27 @@ double FieldStabiliser::correction(SourceVideo &video, const TbcMetaData &metaDa
     const Grid &g = grid(video, vp, fieldNumber);
     // Error of this field against each neighbour, both already corrected per phase. The median
     // keeps a scene cut on one side from pulling the field.
-    std::vector<double> errors;
+    std::vector<double> errors, levels;
     for (qint32 k = -8; k <= 8; k += 2) {
         if (k == 0) continue;
         const qint32 n = fieldNumber + k;
         if (n < 1 || n > fields) continue;
-        const double h = hueChange(grid(video, vp, n), g);
+        double level = 0.0;
+        const double h = hueChange(grid(video, vp, n), g, &level);
         if (std::isnan(h)) continue;
         errors.push_back(std::remainder(h + base - phaseCorrection(n), 360.0));
+        levels.push_back(level);
     }
     if (errors.empty()) return base;
-    std::sort(errors.begin(), errors.end());
-    const size_t m = errors.size() / 2;
-    const double own = errors.size() % 2 ? errors[m] : (errors[m - 1] + errors[m]) / 2.0;
+    auto medianOf = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        const size_t m = v.size() / 2;
+        return v.size() % 2 ? v[m] : (v[m - 1] + v[m]) / 2.0;
+    };
+    const double own = medianOf(errors);
+    // The chroma level pumps from field to field on the same tapes (the burst stays steady): the
+    // same median against the neighbours, kept within a factor of 2
+    if (gain) *gain = std::clamp(std::exp(-0.8 * medianOf(levels)), 0.5, 2.0);
     // Measured against neighbours that have errors of their own, the estimate overshoots: 0.8 with
     // 8 neighbours left the least flicker on a test tape (pal2d 8.6 -> 3.2, transform3d 4.3 -> 2.6 degrees)
     return base - 0.8 * own;
