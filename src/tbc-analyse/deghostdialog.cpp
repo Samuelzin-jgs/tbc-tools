@@ -32,7 +32,11 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QComboBox>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QRegularExpression>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -278,6 +282,26 @@ void DeghostDialog::buildUi()
     autoRow->addWidget(exportCheck);
     autoRow->addStretch(1);
     mainLayout->addLayout(autoRow);
+
+    // Presets: the stages saved under a name, to use again on other captures
+    auto *presetRow = new QHBoxLayout();
+    presetRow->addWidget(new QLabel(tr("Preset:"), this));
+    presetCombo = new QComboBox(this);
+    presetCombo->setMinimumContentsLength(18);
+    presetCombo->setToolTip(tr("Load saved stages. The delays and amplitudes are kept; the blanking level is "
+                               "measured again on this TBC."));
+    connect(presetCombo, &QComboBox::activated, this, &DeghostDialog::loadPreset);
+    presetRow->addWidget(presetCombo);
+    auto *presetSave = new QPushButton(tr("Save preset..."), this);
+    presetSave->setToolTip(tr("Save the stages that are switched on under a name"));
+    connect(presetSave, &QPushButton::clicked, this, &DeghostDialog::savePreset);
+    presetRow->addWidget(presetSave);
+    presetDelete = new QPushButton(tr("Delete"), this);
+    connect(presetDelete, &QPushButton::clicked, this, &DeghostDialog::deletePreset);
+    presetRow->addWidget(presetDelete);
+    presetRow->addStretch(1);
+    mainLayout->addLayout(presetRow);
+    refreshPresets();
 
     auto *buttons = new QHBoxLayout();
     writeButton = new QPushButton(tr("Write Corrected TBC..."), this);
@@ -532,9 +556,91 @@ QString DeghostDialog::exportStages() const
     return exportCheck && exportCheck->isChecked() ? Deghost::chainToString(activeStages()) : QString();
 }
 
+QString DeghostDialog::presetDir()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/deghost-presets");
+}
+
+void DeghostDialog::refreshPresets(const QString &select)
+{
+    presetCombo->clear();
+    presetCombo->addItem(tr("(choose a preset)"));
+    const QStringList files = QDir(presetDir()).entryList({QStringLiteral("*.deghost")}, QDir::Files, QDir::Name | QDir::IgnoreCase);
+    for (const QString &f : files) presetCombo->addItem(QFileInfo(f).completeBaseName());
+    if (!select.isEmpty()) presetCombo->setCurrentText(select);
+    presetDelete->setEnabled(files.size() > 0);
+}
+
+void DeghostDialog::savePreset()
+{
+    const QString text = Deghost::chainToString(activeStages());
+    if (text.isEmpty()) {
+        QMessageBox::information(this, tr("Save preset"), tr("No stage is switched on: nothing to save."));
+        return;
+    }
+    bool ok = false;
+    QString name = QInputDialog::getText(this, tr("Save preset"), tr("Preset name:"), QLineEdit::Normal,
+                                         presetCombo->currentIndex() > 0 ? presetCombo->currentText() : QString(), &ok)
+                       .trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[/\\:*?\"<>|]")), QStringLiteral("_"));
+    if (!ok || name.isEmpty()) return;
+    QDir().mkpath(presetDir());
+    const QString path = presetDir() + QLatin1Char('/') + name + QStringLiteral(".deghost");
+    if (QFile::exists(path)
+        && QMessageBox::question(this, tr("Save preset"), tr("Replace the preset \"%1\"?").arg(name)) != QMessageBox::Yes) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text) || file.write(text.toUtf8()) < 0) {
+        QMessageBox::warning(this, tr("Save preset"), tr("Could not write %1").arg(path));
+        return;
+    }
+    refreshPresets(name);
+}
+
+void DeghostDialog::deletePreset()
+{
+    if (presetCombo->currentIndex() <= 0) {
+        QMessageBox::information(this, tr("Delete preset"), tr("Choose the preset to delete in the list first."));
+        return;
+    }
+    const QString name = presetCombo->currentText();
+    if (QMessageBox::question(this, tr("Delete preset"), tr("Delete the preset \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    QFile::moveToTrash(presetDir() + QLatin1Char('/') + name + QStringLiteral(".deghost"));
+    refreshPresets();
+}
+
+void DeghostDialog::loadPreset(int index)
+{
+    if (index <= 0 || lumaFile.isEmpty()) return;
+    const QString name = presetCombo->itemText(index);
+    QFile file(presetDir() + QLatin1Char('/') + name + QStringLiteral(".deghost"));
+    Deghost::Chain chain;
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) chain = Deghost::chainFromString(QString::fromUtf8(file.readAll()).trimmed());
+    if (chain.empty()) {
+        QMessageBox::warning(this, tr("Load preset"), tr("The preset \"%1\" could not be read.").arg(name));
+        return;
+    }
+    // The blanking level belongs to the capture, not to the ghost
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const double ref = Deghost::measureReference(lumaFile, geometry, 0, fields);
+    QApplication::restoreOverrideCursor();
+    if (ref > 0.0) {
+        for (Deghost::Settings &s : chain) s.reference = ref;
+    }
+    showChain(chain, tr("From the preset \"%1\".").arg(name));
+}
+
 void DeghostDialog::loadStages(const QString &text)
 {
     const Deghost::Chain chain = Deghost::chainFromString(text);
+    if (chain.empty()) return;
+    showChain(chain, tr("Loaded from the metadata (applied when exporting)."));
+    exportCheck->setChecked(true);
+}
+
+void DeghostDialog::showChain(const Deghost::Chain &chain, const QString &status)
+{
     if (chain.empty()) return;
     while (stages.size() > 1) removeStage(static_cast<int>(stages.size()) - 1);
     resetStage(*stages[0]);
@@ -545,10 +651,9 @@ void DeghostDialog::loadStages(const QString &text)
         r.kernels = chain[k].kernels;
         for (const Deghost::Kernel &kernel : r.kernels) r.echoes.push_back({kernel.delay(), kernel.gain()});
         applyEstimate(*st, r);
-        st->status->setText(tr("Loaded from the metadata (applied when exporting)."));
+        st->status->setText(status);
     }
     tabs->setCurrentIndex(0);
-    exportCheck->setChecked(true);
     updateEnables();
     emitChanged();
 }

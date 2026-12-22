@@ -160,6 +160,14 @@ private:
     QComboBox *detectorCombo = nullptr;
     QPushButton *onOffButton = nullptr;
     QCheckBox *exportCheck = nullptr;
+    QComboBox *presetCombo = nullptr;
+    QPushButton *presetDelete = nullptr;
+    static QString presetDir();
+    void refreshPresets(const QString &select = QString());
+    void savePreset();
+    void deletePreset();
+    void loadPreset(int index);
+    void showChain(const Deghost::Chain &chain, const QString &status);
     QTimer *changeTimer = nullptr;
 
     QFutureWatcher<Deghost::EstimateResult> estimateWatcher;
