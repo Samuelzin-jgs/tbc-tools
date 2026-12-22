@@ -82,7 +82,7 @@ public:
     void setInOutProvider(std::function<QPair<int, int>()> provider) { inOutProvider = std::move(provider); }
 
     // All deghost stages, in the order they are applied
-    Deghost::Chain settings() const;   // empty while Bypass is on
+    Deghost::Chain settings() const;   // empty while switched off for comparing
     // Writes the In/Out range (with the active corrections baked in)
     void writeCut();
 
@@ -153,7 +153,7 @@ private:
     QPushButton *autoButton = nullptr;
     QComboBox *autoMeasureOn = nullptr;
     QComboBox *detectorCombo = nullptr;
-    QCheckBox *bypassCheck = nullptr;
+    QPushButton *onOffButton = nullptr;
     QTimer *changeTimer = nullptr;
 
     QFutureWatcher<Deghost::EstimateResult> estimateWatcher;

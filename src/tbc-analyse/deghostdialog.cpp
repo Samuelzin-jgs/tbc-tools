@@ -260,12 +260,17 @@ void DeghostDialog::buildUi()
     autoRow->addWidget(autoButton);
     autoRow->addWidget(autoMeasureOn);
     autoRow->addWidget(detectorCombo);
-    bypassCheck = new QCheckBox(tr("Bypass all stages"), this);
-    bypassCheck->setShortcut(QKeySequence(tr("Ctrl+B")));
-    bypassCheck->setToolTip(tr("Show the picture without any deghost stage, to compare (Ctrl+B). "
+    onOffButton = new QPushButton(tr("Deghost: ON"), this);
+    onOffButton->setCheckable(true);
+    onOffButton->setChecked(true);
+    onOffButton->setShortcut(QKeySequence(tr("Ctrl+B")));
+    onOffButton->setToolTip(tr("Switch all deghost stages off and on, to compare (Ctrl+B). "
                                "The stages are kept, and Write Corrected TBC still applies them."));
-    connect(bypassCheck, &QCheckBox::toggled, this, &DeghostDialog::emitChanged);
-    autoRow->addWidget(bypassCheck);
+    connect(onOffButton, &QPushButton::toggled, this, [this](bool on) {
+        onOffButton->setText(on ? tr("Deghost: ON") : tr("Deghost: OFF"));
+        emitChanged();
+    });
+    autoRow->addWidget(onOffButton);
     autoRow->addStretch(1);
     mainLayout->addLayout(autoRow);
 
@@ -511,8 +516,8 @@ Deghost::Settings DeghostDialog::stageSettings(const Stage &st) const
 
 Deghost::Chain DeghostDialog::settings() const
 {
-    // Bypass shows the picture without any stage, for comparing; the stages stay as they are
-    if (bypassCheck && bypassCheck->isChecked()) return {};
+    // Switched off shows the picture without any stage, for comparing; the stages stay as they are
+    if (onOffButton && !onOffButton->isChecked()) return {};
     return activeStages();
 }
 
@@ -756,7 +761,7 @@ void DeghostDialog::writeTbc(bool cutting)
 {
     if (lumaFile.isEmpty()) return;
     QWidget *dialogParent = isVisible() ? static_cast<QWidget *>(this) : parentWidget();
-    const Deghost::Chain s = activeStages();   // Bypass is only for viewing
+    const Deghost::Chain s = activeStages();   // the on/off switch is only for viewing
     const bool correcting = !Deghost::isIdentity(s);
     cutting = cutting && static_cast<bool>(inOutProvider);
     if (!correcting && !cutting) {
