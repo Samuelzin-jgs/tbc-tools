@@ -1124,14 +1124,14 @@ QImage TbcSource::getImage()
     return outputImage;
 }
 
-// Marks, in each highlight's colour, the edges of the picture moved by that echo's delay: where its
-// copy (the ghost) falls, to line the delay up with the ghost on screen. From the raw luma or
-// composite, so it shows before any amplitude is set.
+// Lays, in each highlight's colour, the luma copy that echo's delay makes (the one deghost takes
+// away) over the picture: the copy's bright parts glow in the colour, so it can be lined up with
+// the ghost on screen. From the raw luma or composite, so it shows before any amplitude is set.
 void TbcSource::paintGhostHighlights(QImage &image)
 {
     const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
     const qint32 w = vp.fieldWidth, h = vp.fieldHeight, frameHeight = h * 2 - 1;
-    const double range = std::max(1.0, static_cast<double>(vp.white16bIre - vp.black16bIre));
+    const double black = vp.black16bIre, range = std::max(1.0, static_cast<double>(vp.white16bIre - vp.black16bIre));
     const bool palFamily = vp.system == PAL || vp.system == PAL_M || vp.system == SECAM || vp.system == MESECAM;
     const qint32 fieldN = getFieldViewEnabled() ? 1 : 2;
     for (qint32 i = 0; i < fieldN; i++) {
@@ -1161,10 +1161,16 @@ void TbcSource::paintGhostHighlights(QImage &image)
                 const qint32 nRows = rowsFor(y, rows);
                 for (qint32 x = vp.activeVideoStart; x < vp.activeVideoEnd && x < image.width(); x++) {
                     const qint64 m = static_cast<qint64>(y) * w + x + shift - delay;   // the sample the copy comes from
-                    if (m < 2 || m >= s.size()) continue;
-                    if (std::abs(static_cast<double>(s[m]) - s[m - 2]) < 0.12 * range) continue;   // edges only
+                    if (m < 0 || m >= s.size()) continue;
+                    // The colour as a filter on the copy's luma: none on black, 70% on white
+                    const double a = 0.7 * std::clamp((s[m] - black) / range, 0.0, 1.0);
+                    if (a <= 0.0) continue;
                     for (qint32 r = 0; r < nRows; r++) {
-                        if (rows[r] >= 0 && rows[r] < image.height()) image.setPixelColor(x, rows[r], hl.second);
+                        if (rows[r] < 0 || rows[r] >= image.height()) continue;
+                        const QColor p = image.pixelColor(x, rows[r]);
+                        image.setPixelColor(x, rows[r], QColor::fromRgbF(p.redF() * (1 - a) + hl.second.redF() * a,
+                                                                         p.greenF() * (1 - a) + hl.second.greenF() * a,
+                                                                         p.blueF() * (1 - a) + hl.second.blueF() * a));
                     }
                 }
             }

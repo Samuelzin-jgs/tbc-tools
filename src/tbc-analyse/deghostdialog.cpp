@@ -319,8 +319,8 @@ DeghostDialog::Stage *DeghostDialog::addStage()
     auto makeHighlight = [&](const QColor &colour, const QString &name) {
         auto *c = new QCheckBox(tr("Highlight (%1)").arg(name), st->page);
         c->setStyleSheet(QStringLiteral("QCheckBox { color: %1; font-weight: bold; }").arg(colour.name()));
-        c->setToolTip(tr("Paint, in %1, the edges of where this echo's copy falls, to line the delay up with "
-                         "the ghost on screen (only while this window is open)").arg(name));
+        c->setToolTip(tr("Lay this echo's luma copy over the picture in %1, to line the delay up with the ghost "
+                         "on screen (only while this window is open)").arg(name));
         c->setProperty("highlightColour", colour);
         connect(c, &QCheckBox::toggled, this, &DeghostDialog::emitChanged);
         return c;
