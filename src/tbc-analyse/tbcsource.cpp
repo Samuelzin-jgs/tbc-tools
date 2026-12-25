@@ -1116,10 +1116,67 @@ QImage TbcSource::getImage()
         imagePainter.end();
     }
 
+    if (!ghostHighlights.isEmpty() && !getRgbScopeViewEnabled()) paintGhostHighlights(outputImage);
+
     cache = outputImage;
     cacheValid = true;
 
     return outputImage;
+}
+
+// Marks, in each highlight's colour, the edges of the picture moved by that echo's delay: where its
+// copy (the ghost) falls, to line the delay up with the ghost on screen. From the raw luma or
+// composite, so it shows before any amplitude is set.
+void TbcSource::paintGhostHighlights(QImage &image)
+{
+    const TbcMetaData::VideoParameters &vp = metaData.getVideoParameters();
+    const qint32 w = vp.fieldWidth, h = vp.fieldHeight, frameHeight = h * 2 - 1;
+    const double range = std::max(1.0, static_cast<double>(vp.white16bIre - vp.black16bIre));
+    const bool palFamily = vp.system == PAL || vp.system == PAL_M || vp.system == SECAM || vp.system == MESECAM;
+    const qint32 fieldN = getFieldViewEnabled() ? 1 : 2;
+    for (qint32 i = 0; i < fieldN; i++) {
+        const bool isFirstField = getViewMode() == ViewMode::FIELD_VIEW ? loadedFieldNumber % 2 != 0 : i == 0;
+        const qint32 fieldNumber = getViewMode() == ViewMode::FIELD_VIEW ? loadedFieldNumber
+                                   : (isFirstField ? firstFieldNumber : secondFieldNumber);
+        if (fieldNumber < 1) continue;
+        const SourceVideo::Data s = sourceVideo.getVideoField(fieldNumber);
+        if (s.size() < static_cast<qsizetype>(w) * h) continue;
+        // The same second-field realignment SourceField::loadFields applies
+        const qint32 shift = !isFirstField && vp.isSubcarrierLocked && palFamily ? 2 : 0;
+        auto rowsFor = [&](qint32 y, qint32 rows[2]) {
+            switch (getViewMode()) {
+                case ViewMode::FRAME_VIEW: rows[0] = isFirstField ? y * 2 : y * 2 + 1; return 1;
+                case ViewMode::SPLIT_VIEW: rows[0] = isFirstField ? y : y + 1 + frameHeight / 2; return 1;
+                case ViewMode::FIELD_VIEW:
+                    if (getStretchField()) { rows[0] = y * 2; rows[1] = y * 2 + 1; return 2; }
+                    rows[0] = y + frameHeight / 4;
+                    return 1;
+                default: return 0;
+            }
+        };
+        for (const auto &hl : ghostHighlights) {
+            const qint64 delay = std::llround(hl.first);
+            for (qint32 y = 0; y < h; y++) {
+                qint32 rows[2];
+                const qint32 nRows = rowsFor(y, rows);
+                for (qint32 x = vp.activeVideoStart; x < vp.activeVideoEnd && x < image.width(); x++) {
+                    const qint64 m = static_cast<qint64>(y) * w + x + shift - delay;   // the sample the copy comes from
+                    if (m < 2 || m >= s.size()) continue;
+                    if (std::abs(static_cast<double>(s[m]) - s[m - 2]) < 0.12 * range) continue;   // edges only
+                    for (qint32 r = 0; r < nRows; r++) {
+                        if (rows[r] >= 0 && rows[r] < image.height()) image.setPixelColor(x, rows[r], hl.second);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void TbcSource::setGhostHighlights(const QVector<QPair<double, QColor>> &highlights)
+{
+    if (highlights == ghostHighlights) return;
+    ghostHighlights = highlights;
+    invalidateImageCache();
 }
 
 QImage TbcSource::getRgbScopeImage(const QSize &targetSize)

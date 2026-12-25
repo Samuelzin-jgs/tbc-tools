@@ -8781,6 +8781,7 @@ void MainWindow::deghostSettingsChangedSignalHandler()
     setPlaybackRunning(false);
     cancelInFlightAsyncFrameRender();
     tbcSource.setDeghostSettings(deghostDialog->settings());
+    tbcSource.setGhostHighlights(deghostDialog->highlights());
     TbcMetaData::VideoParameters videoParameters = tbcSource.getVideoParameters();
     const QString exportStages = deghostDialog->exportStages();
     if (videoParameters.deghost != exportStages) {

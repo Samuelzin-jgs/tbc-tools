@@ -35,6 +35,8 @@
 #include "palcolour.h"
 #include "comb.h"
 #include "chromadeflicker.h"
+#include <QColor>
+#include <QPair>
 #include "monodecoder.h"
 #include "secamdecoder.h"
 #include "secampredemoddecoder.h"
@@ -217,6 +219,8 @@ public:
 
     // Deghost / Y/C delay applied to the luma (or composite) fields as they load
     void setDeghostSettings(const Deghost::Chain &settings);
+    // Echo delays (samples) to mark on the picture: the edges of where each echo's copy falls
+    void setGhostHighlights(const QVector<QPair<double, QColor>> &highlights);
     const Deghost::Chain &getDeghostSettings() const;
     Deghost::Geometry getDeghostGeometry() const;
     QString getLumaTbcFilename() const;
@@ -272,6 +276,8 @@ private:
     QString lumaTbcFilename;
     QString chromaTbcFilename;
     Deghost::Chain deghostSettings;   // deghost stages, applied in order
+    QVector<QPair<double, QColor>> ghostHighlights;
+    void paintGhostHighlights(QImage &image);
     QString requestedMetadataFilename;
     QString lastIOError;
 

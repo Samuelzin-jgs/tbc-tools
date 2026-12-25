@@ -315,10 +315,23 @@ DeghostDialog::Stage *DeghostDialog::addStage()
         addReset(row + 2, [a]() { a->setValue(0.0); });
     };
     auto *echo1Label = new QLabel(tr("<b>Echo 1</b>"), st->page);
-    sliders->addWidget(echo1Label, 0, 0, 1, 3);
+    sliders->addWidget(echo1Label, 0, 0, 1, 2);
+    auto makeHighlight = [&](const QColor &colour, const QString &name) {
+        auto *c = new QCheckBox(tr("Highlight (%1)").arg(name), st->page);
+        c->setStyleSheet(QStringLiteral("QCheckBox { color: %1; font-weight: bold; }").arg(colour.name()));
+        c->setToolTip(tr("Paint, in %1, the edges of where this echo's copy falls, to line the delay up with "
+                         "the ghost on screen (only while this window is open)").arg(name));
+        c->setProperty("highlightColour", colour);
+        connect(c, &QCheckBox::toggled, this, &DeghostDialog::emitChanged);
+        return c;
+    };
+    st->highlight1 = makeHighlight(QColor(0x39, 0xff, 0x14), tr("fluorescent green"));
+    sliders->addWidget(st->highlight1, 0, 2, 1, 2);
     makeEcho(1, tr("Echo 1"), kDefaultDelay1, st->delaySlider, st->linesSlider, st->ampSlider, st->tau, st->lines, st->amp);
     st->echo2 = new QCheckBox(tr("Echo 2 (a second copy, corrected together with echo 1)"), st->page);
-    sliders->addWidget(st->echo2, 4, 0, 1, 3);
+    sliders->addWidget(st->echo2, 4, 0, 1, 2);
+    st->highlight2 = makeHighlight(QColor(0xff, 0x00, 0xff), tr("fluorescent magenta"));
+    sliders->addWidget(st->highlight2, 4, 2, 1, 2);
     makeEcho(5, tr("Echo 2"), kDefaultDelay2, st->delaySlider2, st->linesSlider2, st->ampSlider2, st->tau2, st->lines2, st->amp2);
     sliders->setColumnStretch(1, 1);
     dg->addLayout(sliders);
@@ -523,6 +536,31 @@ Deghost::Chain DeghostDialog::settings() const
     // Switched off shows the picture without any stage, for comparing; the stages stay as they are
     if (onOffButton && !onOffButton->isChecked()) return {};
     return activeStages();
+}
+
+QVector<QPair<double, QColor>> DeghostDialog::highlights() const
+{
+    QVector<QPair<double, QColor>> list;
+    if (!isVisible()) return list;
+    for (const Stage *st : stages) {
+        if (st->highlight1->isChecked())
+            list.append({st->tau->value() + st->lines->value() * geometry.fieldWidth, st->highlight1->property("highlightColour").value<QColor>()});
+        if (st->highlight2->isChecked())
+            list.append({st->tau2->value() + st->lines2->value() * geometry.fieldWidth, st->highlight2->property("highlightColour").value<QColor>()});
+    }
+    return list;
+}
+
+void DeghostDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    emitChanged();   // the highlights come back
+}
+
+void DeghostDialog::hideEvent(QHideEvent *event)
+{
+    QDialog::hideEvent(event);
+    emitChanged();   // the highlights go away with the window
 }
 
 QString DeghostDialog::exportStages() const

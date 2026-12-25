@@ -17,6 +17,7 @@
 
 #include <QDialog>
 #include <QFutureWatcher>
+#include <QColor>
 #include <QPair>
 #include <QPointF>
 #include <QWidget>
@@ -50,6 +51,14 @@ public:
     void loadStages(const QString &text);
     // What to save in the metadata: the stages while "Apply when exporting" is on, else empty
     QString exportStages() const;
+    // Echo delays (samples) and colours to mark on the picture while the dialog is open
+    QVector<QPair<double, QColor>> highlights() const;
+
+protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+
+public:
     // Supplies the field currently shown (1-based), for "detect here"
     void setCurrentFieldProvider(std::function<qint32()> provider) { currentField = std::move(provider); }
     // Supplies the timeline In/Out points (1-based frames), for cutting
@@ -73,6 +82,8 @@ private:
         QSlider *linesSlider = nullptr;
         QSlider *ampSlider = nullptr;     // echo 1, in 0.001
         QSlider *delaySlider2 = nullptr;  // the same for echo 2
+        QCheckBox *highlight1 = nullptr;  // mark where each echo's copy falls
+        QCheckBox *highlight2 = nullptr;
         QSlider *linesSlider2 = nullptr;
         QSlider *ampSlider2 = nullptr;
         QSpinBox *lines = nullptr;        // whole field lines added to the delay
