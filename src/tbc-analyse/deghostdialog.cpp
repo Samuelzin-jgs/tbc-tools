@@ -200,6 +200,21 @@ void DeghostDialog::buildUi()
     connect(presetDelete, &QPushButton::clicked, this, &DeghostDialog::deletePreset);
     presetRow->addWidget(presetDelete);
     presetRow->addStretch(1);
+    // How strongly the highlights colour the picture (the colour's opacity on white)
+    presetRow->addWidget(new QLabel(tr("Highlight strength:"), this));
+    highlightStrength = new QSlider(Qt::Horizontal, this);
+    highlightStrength->setRange(5, 100);
+    highlightStrength->setValue(70);
+    highlightStrength->setMinimumWidth(120);
+    auto *strengthLabel = new QLabel(QStringLiteral("70%"), this);
+    strengthLabel->setMinimumWidth(strengthLabel->fontMetrics().horizontalAdvance(QStringLiteral("100%")));
+    highlightStrength->setToolTip(tr("How strong the highlight colours are: lower lets the picture show through"));
+    connect(highlightStrength, &QSlider::valueChanged, this, [this, strengthLabel](int v) {
+        strengthLabel->setText(QStringLiteral("%1%").arg(v));
+        emitChanged();
+    });
+    presetRow->addWidget(highlightStrength);
+    presetRow->addWidget(strengthLabel);
     mainLayout->addLayout(presetRow);
     refreshPresets();
 
@@ -542,11 +557,16 @@ QVector<QPair<double, QColor>> DeghostDialog::highlights() const
 {
     QVector<QPair<double, QColor>> list;
     if (!isVisible()) return list;
+    // The strength rides in the colour's alpha
+    auto withStrength = [this](QColor c) {
+        c.setAlphaF(highlightStrength->value() / 100.0);
+        return c;
+    };
     for (const Stage *st : stages) {
         if (st->highlight1->isChecked())
-            list.append({st->tau->value() + st->lines->value() * geometry.fieldWidth, st->highlight1->property("highlightColour").value<QColor>()});
+            list.append({st->tau->value() + st->lines->value() * geometry.fieldWidth, withStrength(st->highlight1->property("highlightColour").value<QColor>())});
         if (st->highlight2->isChecked())
-            list.append({st->tau2->value() + st->lines2->value() * geometry.fieldWidth, st->highlight2->property("highlightColour").value<QColor>()});
+            list.append({st->tau2->value() + st->lines2->value() * geometry.fieldWidth, withStrength(st->highlight2->property("highlightColour").value<QColor>())});
     }
     return list;
 }

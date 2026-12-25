@@ -150,6 +150,7 @@ private:
     QPushButton *onOffButton = nullptr;
     QCheckBox *exportCheck = nullptr;
     QComboBox *presetCombo = nullptr;
+    QSlider *highlightStrength = nullptr;   // percent
     QPushButton *presetDelete = nullptr;
     static QString presetDir();
     void refreshPresets(const QString &select = QString());

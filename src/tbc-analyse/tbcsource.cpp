@@ -1162,8 +1162,8 @@ void TbcSource::paintGhostHighlights(QImage &image)
                 for (qint32 x = vp.activeVideoStart; x < vp.activeVideoEnd && x < image.width(); x++) {
                     const qint64 m = static_cast<qint64>(y) * w + x + shift - delay;   // the sample the copy comes from
                     if (m < 0 || m >= s.size()) continue;
-                    // The colour as a filter on the copy's luma: none on black, 70% on white
-                    const double a = 0.7 * std::clamp((s[m] - black) / range, 0.0, 1.0);
+                    // The colour as a filter on the copy's luma: none on black, the colour's alpha (the strength) on white
+                    const double a = hl.second.alphaF() * std::clamp((s[m] - black) / range, 0.0, 1.0);
                     if (a <= 0.0) continue;
                     for (qint32 r = 0; r < nRows; r++) {
                         if (rows[r] < 0 || rows[r] >= image.height()) continue;
